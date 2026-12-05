@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Secrets & env
+.env
+.env.local
+
+# Local runtime uploads & databases
+server/uploads/
+server/data/
+uploads/
+*.db
+*.sqlite
+*.sqlite3
+
+# Build outputs & logs
+client/dist/
+dist/
+*.log
+.DS_Store

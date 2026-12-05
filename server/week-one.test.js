@@ -1,0 +1,168 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { validateReport } from "./report.js";
+
+test(
+  "作品与模式跨第一次重启保留，已保存报告跨第二次重启原样取回",
+  { timeout: 45000 },
+  async (t) => {
+    const temp = await mkdtemp(path.join(tmpdir(), "sketchcoach-test-"));
+    let child, base;
+    async function stop() {
+      if (!child || child.exitCode !== null || child.signalCode !== null)
+        return;
+      const end = once(child, "exit");
+      child.kill();
+      await end;
+    }
+    t.after(async () => {
+      await stop();
+      if (
+        path.dirname(temp) === tmpdir() &&
+        path.basename(temp).startsWith("sketchcoach-test-")
+      )
+        await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+    });
+    async function start() {
+      child = spawn(process.execPath, ["index.js"], {
+        cwd: new URL("./", import.meta.url),
+        windowsHide: true,
+        env: { ...process.env, SKETCHCOACH_DATA_ROOT: temp, PORT: "0" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let output = "";
+      await new Promise((resolve, reject) => {
+        const early = () =>
+          reject(Error(output || "API exited before startup"));
+        child.once("exit", early);
+        child.once("error", reject);
+        child.stderr.on("data", (buf) => {
+          output += buf;
+        });
+        child.stdout.on("data", (buf) => {
+          output += buf;
+          const m = output.match(/http:\/\/127\.0\.0\.1:\d+/);
+          if (m) {
+            base = m[0] + "/api/";
+            child.off("exit", early);
+            resolve();
+          }
+        });
+      });
+    }
+    const get = async (route) => (await fetch(base + route)).json();
+    const post = (route, data) =>
+      fetch(base + route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    const patch = (route, data) =>
+      fetch(base + route, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+    const bytes = await sharp({
+      create: { width: 48, height: 64, channels: 3, background: "beige" },
+    })
+      .png()
+      .toBuffer();
+    async function upload(data, parent) {
+      const body = new FormData();
+      body.set(
+        "image",
+        new Blob([data], { type: "image/png" }),
+        "practice.png",
+      );
+      body.set("goal_text", "头肩比例");
+      if (parent) body.set("parent_artwork_id", String(parent));
+      return fetch(base + "artworks", { method: "POST", body });
+    }
+    await start();
+    assert.deepEqual(await get("health"), {
+      ok: true,
+      service: "sketchcoach-api",
+    });
+    assert.equal((await post("mode", { mode: "invalid" })).status, 400);
+    assert.equal((await post("mode", { mode: "advanced" })).status, 200);
+    assert.equal((await upload(Buffer.from("invalid image"))).status, 400);
+    assert.equal((await upload(bytes, 999)).status, 400);
+    assert.deepEqual(await readdir(path.join(temp, "uploads")), []);
+    const saved = await upload(bytes);
+    assert.equal(saved.status, 201);
+    const art = await saved.json();
+    const route = "artworks/" + art.id;
+    assert.equal((await patch(route, { title: 7 })).status, 400);
+    assert.equal((await patch(route, { title: "x".repeat(41) })).status, 400);
+    const renamed = await patch(route, { title: "  头肩练习  " });
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).title, "头肩练习");
+    assert.equal((await get(route)).title, "头肩练习");
+    assert.equal((await get("artworks"))[0].title, "头肩练习");
+    await stop();
+    await start();
+    assert.equal((await get("mode")).mode, "advanced");
+    assert.equal((await get("artworks"))[0].id, art.id);
+    const detail = await get(route);
+    assert.equal(detail.diagnosis, null);
+    assert.equal(detail.title, "头肩练习");
+    assert.equal(detail.first_diagnosis_mode, null);
+    assert.equal(detail.requires_self_eval, true);
+    const image = await fetch(base + route + "/image");
+    assert.equal(image.status, 200);
+    assert.equal(
+      (await sharp(Buffer.from(await image.arrayBuffer())).metadata()).height,
+      64,
+    );
+    assert.equal((await post(route + "/diagnose", {})).status, 400);
+    const generated = await post(route + "/diagnose", {
+      mode: "beginner",
+      self_eval: "想检查头肩比例",
+    });
+    assert.equal(generated.status, 201);
+    const report = await generated.json();
+    validateReport(report);
+    assert.equal(report.mode_snapshot, "advanced");
+    assert.deepEqual(report.issues[0].beginner_advice, { steps: [], why: "" });
+    await stop();
+    await start();
+    assert.deepEqual((await get(route)).diagnosis, report);
+    assert.equal((await get("artworks"))[0].has_diagnosis, true);
+    assert.equal((await get(route)).requires_self_eval, false);
+    const cards = JSON.parse(
+      await readFile(
+        new URL("../kb_cards.sample.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const q = new URLSearchParams({
+      dimension: cards[0].dimension,
+      tag: cards[0].tags[0],
+    });
+    assert.ok((await get("kb?" + q)).some((c) => c.kb_id === cards[0].kb_id));
+    await post("mode", { mode: "beginner" });
+    assert.deepEqual((await get(route)).diagnosis, report);
+    const current = await (await post(route + "/diagnose", {})).json();
+    assert.notEqual(current.diagnosis_id, report.diagnosis_id);
+    assert.deepEqual((await get(route)).diagnosis, current);
+    assert.equal(current.mode_snapshot, "beginner");
+    assert.equal((await get(route)).first_diagnosis_mode, "advanced");
+    assert.equal((await get("artworks"))[0].first_diagnosis_mode, "advanced");
+    assert.ok(current.issues[0].beginner_advice.steps.length);
+    const revision = await (await upload(bytes, art.id)).json();
+    assert.equal(revision.first_diagnosis_mode, null);
+    assert.deepEqual(
+      (await get("artworks/" + revision.id)).versions.map((a) => a.id),
+      [revision.id, art.id],
+    );
+    assert.equal((await patch(route, { title: "" })).status, 200);
+    assert.equal((await get(route)).title, null);
+  },
+);

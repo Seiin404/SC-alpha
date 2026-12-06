@@ -19,6 +19,16 @@ npm run dev:client
 
 浏览器打开 [本地练习室](http://127.0.0.1:5173)。后端默认端口为 3001，前端通过 Vite 代理访问 API。第 1 周无需模型密钥。
 
+### 一键启动
+
+安装依赖后，双击 `start-dev.cmd`，或在 PowerShell 中执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-dev.ps1
+```
+
+脚本会同时启动后端（3001）和前端（5173），自动打开页面，日志写入 `logs/`。加 `-NoBrowser` 只启动服务、不打开浏览器；若端口已在监听，脚本会跳过启动并直接做健康检查。
+
 ## 验收
 
 运行 `npm test` 进行 API 与两次后端重启验证。测试使用独立临时目录。运行 `npm run build` 生成前端生产构建。

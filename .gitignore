@@ -16,5 +16,6 @@ uploads/
 # Build outputs & logs
 client/dist/
 dist/
+logs/
 *.log
 .DS_Store

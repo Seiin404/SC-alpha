@@ -9,6 +9,6 @@
     "dev:server": "npm run dev -w server",
     "dev:client": "npm run dev -w client",
     "build": "npm run build -w client",
-    "test": "node --test server/week-one.test.js"
+    "test": "node --test server/week-one.test.js server/kb-contract.test.js"
   }
 }

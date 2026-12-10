@@ -8,8 +8,9 @@
 | --- | --- | --- |
 | 练习室 | 选择初学者或进阶模式，上传作品与修订稿，查看历史、自评、三句话总结、六维分值和练习重点。 | [React 界面](./client/src/main.jsx) |
 | 作品与资料库 API | 已实现规范中的 8 组基础接口，另有校验作品归属的图片读取接口。上传支持 JPEG、PNG、WebP，单张最多 10 MB；服务端校正方向后转为 WebP，最长边 2400 像素。 | [Express 路由](./server/index.js) |
-| 持久化 | SQLite 已建立五张核心表。用户图片默认写入 `server/uploads/`，通用参考图目录为 `server/assets/references/`。启动时按主键导入 3 条资料卡，支持按维度和标签查询。 | [数据库初始化](./server/db.js) · [资料卡样例](./kb_cards.sample.json) |
+| 持久化 | SQLite 已建立五张核心表。用户图片默认写入 `server/uploads/`，通用参考图目录为 `server/assets/references/`。启动时按主键导入 12 类共 12 条资料卡，支持按维度和标签查询。 | [数据库初始化](./server/db.js) · [资料卡样例](./kb_cards.sample.json) |
 | 诊断 | 生成报告时从数据库读取模式。重开作品读取最新已保存报告。用户在报告页确认切换模式后生成新报告，保留旧记录。 | [Mock 生成与校验](./server/report.js) · [报告样例](./diagnosis.sample.json) |
+| 资料库契约 | 12 类问题各 1 张卡片；契约测试校验覆盖、字段、标签、禁用词与初学者步骤时长。 | [契约测试](./server/kb-contract.test.js) · [契约说明](./docs/kb-cards-contract.md) |
 
 ## 验收记录
 
@@ -19,6 +20,6 @@
 
 ## 复现与后续开发
 
-在仓库根目录运行 `npm ci` 安装依赖，再分别在两个终端运行 `npm run dev:server` 和 `npm run dev:client`。前端默认使用 `127.0.0.1:5173`，后端使用 `127.0.0.1:3001`。运行 `npm test` 可在独立临时目录复验 API 与两次重启，运行 `npm run build` 可复验前端构建。[本地启动说明](./README.md)
+在仓库根目录运行 `npm ci` 安装依赖，再分别在两个终端运行 `npm run dev:server` 和 `npm run dev:client`。前端默认使用 `127.0.0.1:5173`，后端使用 `127.0.0.1:3001`。运行 `npm test` 可在独立临时目录复验 API、两次重启与 12 类资料库契约，运行 `npm run build` 可复验前端构建。[本地启动说明](./README.md)
 
 第 2 周的接入点是 `server/report.js` 中的 `mockDiagnose(artwork, mode)`。后续对接真实视觉模型、资料卡检索和误判边界时，沿用现有报告字段与重开读取行为。SVG 动态框选、五次追问额度和多用户访问隔离属于后续里程碑。

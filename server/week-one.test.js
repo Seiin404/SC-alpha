@@ -142,6 +142,24 @@ test(
         "utf8",
       ),
     );
+    const allCards = await get("kb");
+    assert.equal(allCards.length, cards.length);
+    for (const dimension of [
+      "构图",
+      "结构透视",
+      "比例动态",
+      "线条",
+      "明暗",
+      "空间质感",
+    ]) {
+      const expected = cards.filter(
+        (card) => card.dimension === dimension,
+      ).length;
+      assert.equal(
+        (await get("kb?dimension=" + encodeURIComponent(dimension))).length,
+        expected,
+      );
+    }
     const q = new URLSearchParams({
       dimension: cards[0].dimension,
       tag: cards[0].tags[0],

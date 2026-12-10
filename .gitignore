@@ -18,4 +18,7 @@ client/dist/
 dist/
 logs/
 *.log
+
+# Local test artworks (copyrighted references, not for redistribution)
+test_artworks/
 .DS_Store

@@ -2,7 +2,7 @@ import express from "express";
 import multer from "multer";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -20,6 +20,14 @@ import { mockDiagnose } from "./report.js";
 const referenceDir = path.join(root, "server/assets/references");
 const referenceCatalog = JSON.parse(
   readFileSync(path.join(referenceDir, "references.json"), "utf8"),
+);
+const benchmarkDir = path.join(referenceDir, "benchmarks");
+const benchmarkCatalogPath = path.join(benchmarkDir, "benchmarks.json");
+const benchmarkCatalog = existsSync(benchmarkCatalogPath)
+  ? JSON.parse(readFileSync(benchmarkCatalogPath, "utf8"))
+  : [];
+const benchmarkFiles = new Set(
+  benchmarkCatalog.flatMap((item) => [item.file, item.thumb]),
 );
 
 const app = express();
@@ -76,6 +84,13 @@ app.get("/api/references/:file", (req, res) => {
   if (!referenceCatalog.some((ref) => ref.file === file))
     return res.status(404).json({ error: "找不到该参考图" });
   res.sendFile(path.join(referenceDir, file));
+});
+app.get("/api/benchmarks", (req, res) => res.json(benchmarkCatalog));
+app.get("/api/benchmarks/:file", (req, res) => {
+  const file = path.basename(req.params.file);
+  if (!benchmarkFiles.has(file))
+    return res.status(404).json({ error: "找不到该标杆作品" });
+  res.sendFile(path.join(benchmarkDir, file));
 });
 app.get("/api/artworks", (req, res) => res.json(history()));
 app.patch("/api/artworks/:id", (req, res) => {

@@ -21,4 +21,7 @@ logs/
 
 # Local test artworks (copyrighted references, not for redistribution)
 test_artworks/
+
+# External benchmark artworks (not licensed for redistribution)
+server/assets/references/benchmarks/
 .DS_Store

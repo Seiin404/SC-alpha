@@ -12,6 +12,7 @@
 | 诊断 | 生成报告时从数据库读取模式。重开作品读取最新已保存报告。用户在报告页确认切换模式后生成新报告，保留旧记录。 | [Mock 生成与校验](./server/report.js) · [报告样例](./diagnosis.sample.json) |
 | 资料库契约 | 12 类问题各 1 张卡片；契约测试校验覆盖、字段、标签、禁用词与初学者步骤时长。 | [契约测试](./server/kb-contract.test.js) · [契约说明](./docs/kb-cards-contract.md) |
 | 参考图库 | 12 张原创 SVG 结构参考图，按 `kb_id` 挂到资料卡；报告 issue 可在独立弹窗查看，无叠图、无模板下载。 | [参考图库](./server/assets/references/) · [前端弹窗](./client/src/main.jsx) |
+| 标杆作品 | 12 张外部成品作品仅本地展示（`benchmarks/` 已忽略，未获再分发授权）；页面右上角画廊入口。 | [前端画廊](./client/src/main.jsx) · [本地目录](./server/assets/references/benchmarks/) |
 
 ## 验收记录
 

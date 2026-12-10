@@ -149,6 +149,19 @@ test(
     const referenceFile = await fetch(base + "references/" + referenceList[0].file);
     assert.equal(referenceFile.status, 200);
     assert.match(referenceFile.headers.get("content-type") || "", /svg/);
+    const benchmarkList = await get("benchmarks");
+    assert.ok(Array.isArray(benchmarkList));
+    if (benchmarkList.length) {
+      assert.equal(benchmarkList.length, 12);
+      const benchmarkImage = await fetch(
+        base + "benchmarks/" + benchmarkList[0].file,
+      );
+      assert.equal(benchmarkImage.status, 200);
+      const benchmarkThumb = await fetch(
+        base + "benchmarks/" + benchmarkList[0].thumb,
+      );
+      assert.equal(benchmarkThumb.status, 200);
+    }
     assert.ok(
       allCards.every((card) =>
         card.reference_assets.every((file) =>

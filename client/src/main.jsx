@@ -112,7 +112,10 @@ function App() {
     [active, setActive] = useState(null),
     [parent, setParent] = useState(null),
     [references, setReferences] = useState([]),
-    [reference, setReference] = useState(null);
+    [reference, setReference] = useState(null),
+    [benchmarks, setBenchmarks] = useState([]),
+    [galleryOpen, setGalleryOpen] = useState(false),
+    [benchmark, setBenchmark] = useState(null);
   const [editingName, setEditingName] = useState(false),
     [nameDraft, setNameDraft] = useState("");
   const [file, setFile] = useState(null),
@@ -123,19 +126,22 @@ function App() {
     [error, setError] = useState(""),
     [drag, setDrag] = useState(false);
   const lock = useRef(false),
-    picker = useRef(null);
+    picker = useRef(null),
+    galleryRef = useRef(null);
   useEffect(() => {
     (async () => {
       try {
-        const [, m, list, refs] = await Promise.all([
+        const [, m, list, refs, bench] = await Promise.all([
           api("health"),
           api("mode"),
           api("artworks"),
           api("references").catch(() => []),
+          api("benchmarks").catch(() => []),
         ]);
         setMode(m.mode);
         setWorks(list);
         setReferences(refs);
+        setBenchmarks(bench);
         setReady(true);
         setChoosing(!localStorage.getItem("sketchcoach-mode-chosen"));
       } catch (e) {
@@ -251,13 +257,28 @@ function App() {
           </i>
           SketchCoach
         </div>
-        <button
-          className="plain"
-          disabled={!ready || busy}
-          onClick={() => setChoosing(true)}
-        >
-          {modes[mode]}模式
-        </button>
+        <div className="header-actions">
+          {benchmarks.length > 0 && (
+            <button
+              className="plain"
+              type="button"
+              onClick={() => {
+                setBenchmark(null);
+                setGalleryOpen(true);
+              }}
+            >
+              标杆作品
+            </button>
+          )}
+          <button
+            className="plain"
+            type="button"
+            disabled={!ready || busy}
+            onClick={() => setChoosing(true)}
+          >
+            {modes[mode]}模式
+          </button>
+        </div>
       </header>
       <main>
         <div className="title">
@@ -570,6 +591,102 @@ function App() {
           <small className="muted">
             {reference.dimension} · {reference.part} · {reference.difficulty}
           </small>
+        </dialog>
+      )}
+      {galleryOpen && (
+        <dialog
+          className="gallery-dialog"
+          ref={(el) => {
+            galleryRef.current = el;
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            setGalleryOpen(false);
+            setBenchmark(null);
+          }}
+          aria-labelledby="gallery-title"
+        >
+          <div className="reference-head">
+            <div>
+              <small className="eyebrow">BENCHMARK WORKS</small>
+              <h2 id="gallery-title">标杆作品</h2>
+            </div>
+            <button
+              className="plain"
+              type="button"
+              onClick={() => {
+                setGalleryOpen(false);
+                setBenchmark(null);
+              }}
+            >
+              关闭
+            </button>
+          </div>
+          <p className="muted">
+            外部作品，版权归原作者，仅本地学习参考，请勿再分发。
+          </p>
+          {benchmark ? (
+            <div className="benchmark-detail">
+              <button
+                className="plain"
+                type="button"
+                onClick={() => {
+                  setBenchmark(null);
+                  galleryRef.current?.scrollTo({ top: 0 });
+                }}
+              >
+                ← 返回列表
+              </button>
+              <h3>{benchmark.title}</h3>
+              <p>{benchmark.study}</p>
+              <small className="muted">{benchmark.tags.join(" · ")}</small>
+              <img
+                src={"/api/benchmarks/" + benchmark.file}
+                alt={benchmark.title}
+              />
+              <p className="benchmark-links">
+                <a
+                  href={benchmark.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  查看原帖 ↗
+                </a>
+                {benchmark.original_source && (
+                  <a
+                    href={benchmark.original_source}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    作者原帖 ↗
+                  </a>
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="benchmark-grid">
+              {benchmarks.map((item) => (
+                <button
+                  className="benchmark-card"
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setBenchmark(item);
+                    galleryRef.current?.scrollTo({ top: 0 });
+                  }}
+                >
+                  <img
+                    src={"/api/benchmarks/" + item.thumb}
+                    alt={item.title}
+                    loading="lazy"
+                  />
+                  <strong>{item.title}</strong>
+                  <small>{item.tags.join(" · ")}</small>
+                </button>
+              ))}
+            </div>
+          )}
         </dialog>
       )}
     </>

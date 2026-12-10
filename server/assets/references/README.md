@@ -29,6 +29,15 @@
 2. 每张资料卡至少挂 1 张参考图；
 3. `reference_assets` 中的文件在 `references.json` 中登记，且 `kb_ids` 回指该卡片。
 
+## 标杆作品（本地，不入库）
+
+`benchmarks/` 另存 12 张外部画师的成品二次元作品，用于本地结构观察和模型测试，入口在页面右上角「标杆作品」。
+
+- **授权**：作品版权归原作者，未获得再分发授权；`benchmarks/` 已加入 `.gitignore`，不进入 GitHub，也不得商用或公开再分发。
+- **文件**：`benchmarks.json` 提供标题、标签、观察点、原帖链接；`manifest.md` 为人工清单。
+- **接口**：`GET /api/benchmarks`、`GET /api/benchmarks/:file`；目录缺失时返回空数组，页面按钮自动禁用。
+- **公开部署前**：必须替换为授权作品；现有 12 张原创 SVG 结构图不受影响。
+
 ## 修改参考图
 
 1. 修改 `generate_references.py` 中对应函数或 `references.json`；

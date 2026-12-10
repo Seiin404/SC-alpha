@@ -74,3 +74,9 @@ GET /api/kb?dimension=线条&tag=粗细
 2. 保持 `dimension`、`problem_type` 与编号一致，补齐参考库标签。
 3. 运行 `npm test`，确认契约测试通过。
 4. 重启后端，确认 `GET /api/kb` 能查到新卡片。
+
+## 7. 参考图关联
+
+- 每张卡片的 `reference_assets` 至少包含 1 个文件名，文件必须放在 `server/assets/references/` 并在 `references.json` 登记。
+- `references.json` 的 `kb_ids` 必须回指该卡片；契约测试会检查文件存在、登记和双向关联。
+- 当前 12 类各挂 1 张原创 SVG 结构参考图，报告 issue 通过“看结构参考”打开独立弹窗，禁止叠图、模板下载或与用户作品共享坐标系。

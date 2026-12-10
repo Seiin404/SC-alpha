@@ -2,6 +2,7 @@ import express from "express";
 import multer from "multer";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -10,10 +11,16 @@ import {
   hasDiagnosed,
   history,
   versions,
+  root,
   uploads,
   userId,
 } from "./db.js";
 import { mockDiagnose } from "./report.js";
+
+const referenceDir = path.join(root, "server/assets/references");
+const referenceCatalog = JSON.parse(
+  readFileSync(path.join(referenceDir, "references.json"), "utf8"),
+);
 
 const app = express();
 app.disable("x-powered-by");
@@ -62,6 +69,13 @@ app.get("/api/kb", (req, res) => {
     )
     .all(dimension, dimension, tag, tag);
   res.json(rows.map((row) => JSON.parse(row.card_json)));
+});
+app.get("/api/references", (req, res) => res.json(referenceCatalog));
+app.get("/api/references/:file", (req, res) => {
+  const file = path.basename(req.params.file);
+  if (!referenceCatalog.some((ref) => ref.file === file))
+    return res.status(404).json({ error: "找不到该参考图" });
+  res.sendFile(path.join(referenceDir, file));
 });
 app.get("/api/artworks", (req, res) => res.json(history()));
 app.patch("/api/artworks/:id", (req, res) => {

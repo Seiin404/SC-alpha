@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const cards = JSON.parse(
   readFileSync(new URL("../kb_cards.sample.json", import.meta.url), "utf8"),
+);
+const referenceDir = new URL("./assets/references/", import.meta.url);
+const references = JSON.parse(
+  readFileSync(new URL("references.json", referenceDir), "utf8"),
 );
 
 const FIELDS = [
@@ -85,6 +89,22 @@ function validateCard(card, code, referenceTags) {
     Array.isArray(card.reference_assets),
     `${card.kb_id} reference_assets 应为数组`,
   );
+  assert.ok(
+    card.reference_assets.length >= 1,
+    `${card.kb_id} 至少挂 1 张结构参考图`,
+  );
+  for (const file of card.reference_assets) {
+    const reference = references.find((ref) => ref.file === file);
+    assert.ok(reference, `${card.kb_id} 的参考图 ${file} 不在 references.json`);
+    assert.ok(
+      reference.kb_ids.includes(card.kb_id),
+      `${file} 未关联 ${card.kb_id}`,
+    );
+    assert.ok(
+      existsSync(new URL(file, referenceDir)),
+      `${file} 文件不存在`,
+    );
+  }
 
   assert.ok(
     Array.isArray(card.beginner_steps) &&
@@ -121,6 +141,17 @@ test("12 类教研手册契约完整且可校验", () => {
     cards.length,
     "kb_id 必须唯一",
   );
+  assert.equal(references.length, 12, "结构参考图应为 12 张");
+  assert.equal(
+    new Set(references.map((ref) => ref.file)).size,
+    references.length,
+    "参考图文件名必须唯一",
+  );
+  for (const reference of references)
+    assert.ok(
+      existsSync(new URL(reference.file, referenceDir)),
+      `${reference.file} 文件不存在`,
+    );
 
   const known = new Set(
     CONTRACT.map(([, dimension, problem]) => `${dimension}|${problem}`),

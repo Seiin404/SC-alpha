@@ -472,6 +472,47 @@ dialog::backdrop {
   color: var(--errorText);
   border-radius: 8px;
 }
+.ref-link {
+  margin-top: 12px;
+  padding: 7px 12px;
+  border: 1px solid var(--info);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--info);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ref-link:hover {
+  background: var(--info);
+  color: var(--page);
+}
+.reference-dialog {
+  width: min(1000px, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.reference-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reference-head h2 {
+  margin-top: 4px;
+}
+.reference-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 14px 0;
+}
+.reference-dialog p {
+  font-size: 14px;
+  line-height: 1.7;
+}
 @media (max-width: 700px) {
   header {
     height: 58px;

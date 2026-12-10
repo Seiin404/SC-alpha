@@ -34,7 +34,7 @@ function Pencil({ size = 22 }) {
     </svg>
   );
 }
-function Report({ report }) {
+function Report({ report, references = [], onReference }) {
   return (
     <section className="report">
       <div className="section-head">
@@ -60,28 +60,42 @@ function Report({ report }) {
       <p className="focus">
         <strong>下次练习</strong>　{report.summary.next_focus}
       </p>
-      {report.issues.map((i) => (
-        <article className="issue" key={i.id}>
-          <small>
-            {i.dimension} ·{" "}
-            {{ low: "轻度", medium: "中度", high: "明显" }[i.severity]}
-          </small>
-          <h3>{i.problem_type}</h3>
-          {report.mode_snapshot === "beginner" ? (
-            <>
-              <p>{i.evidence}</p>
-              <ol>
-                {i.beginner_advice.steps.map((s) => (
-                  <li key={s}>{s}</li>
-                ))}
-              </ol>
-              <p>{i.beginner_advice.why}</p>
-            </>
-          ) : (
-            <p>{i.advanced_hint}</p>
-          )}
-        </article>
-      ))}
+      {report.issues.map((i) => {
+        const reference = references.find((r) =>
+          r.kb_ids.includes(i.kb_ref_id),
+        );
+        return (
+          <article className="issue" key={i.id}>
+            <small>
+              {i.dimension} ·{" "}
+              {{ low: "轻度", medium: "中度", high: "明显" }[i.severity]}
+            </small>
+            <h3>{i.problem_type}</h3>
+            {report.mode_snapshot === "beginner" ? (
+              <>
+                <p>{i.evidence}</p>
+                <ol>
+                  {i.beginner_advice.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+                <p>{i.beginner_advice.why}</p>
+              </>
+            ) : (
+              <p>{i.advanced_hint}</p>
+            )}
+            {reference && onReference && (
+              <button
+                className="ref-link"
+                type="button"
+                onClick={() => onReference(reference)}
+              >
+                看结构参考 · {reference.title} ↗
+              </button>
+            )}
+          </article>
+        );
+      })}
       <small className="meta">
         报告编号 {report.diagnosis_id}
         <br />
@@ -96,7 +110,9 @@ function App() {
     [choosing, setChoosing] = useState(false);
   const [works, setWorks] = useState([]),
     [active, setActive] = useState(null),
-    [parent, setParent] = useState(null);
+    [parent, setParent] = useState(null),
+    [references, setReferences] = useState([]),
+    [reference, setReference] = useState(null);
   const [editingName, setEditingName] = useState(false),
     [nameDraft, setNameDraft] = useState("");
   const [file, setFile] = useState(null),
@@ -111,13 +127,15 @@ function App() {
   useEffect(() => {
     (async () => {
       try {
-        const [, m, list] = await Promise.all([
+        const [, m, list, refs] = await Promise.all([
           api("health"),
           api("mode"),
           api("artworks"),
+          api("references").catch(() => []),
         ]);
         setMode(m.mode);
         setWorks(list);
+        setReferences(refs);
         setReady(true);
         setChoosing(!localStorage.getItem("sketchcoach-mode-chosen"));
       } catch (e) {
@@ -406,7 +424,11 @@ function App() {
                 </div>
                 {active.diagnosis ? (
                   <>
-                    <Report report={active.diagnosis} />
+                    <Report
+                      report={active.diagnosis}
+                      references={references}
+                      onReference={setReference}
+                    />
                     {active.diagnosis.mode_snapshot !== mode && (
                       <button
                         className="primary"
@@ -512,6 +534,42 @@ function App() {
               <i>↗</i>
             </button>
           ))}
+        </dialog>
+      )}
+      {reference && (
+        <dialog
+          className="reference-dialog"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            setReference(null);
+          }}
+          aria-labelledby="reference-title"
+        >
+          <div className="reference-head">
+            <div>
+              <small className="eyebrow">STRUCTURE REFERENCE</small>
+              <h2 id="reference-title">{reference.title}</h2>
+            </div>
+            <button
+              className="plain"
+              type="button"
+              onClick={() => setReference(null)}
+            >
+              关闭
+            </button>
+          </div>
+          <p>{reference.tip}</p>
+          <img
+            className="reference-image"
+            src={"/api/references/" + reference.file}
+            alt={reference.title}
+          />
+          <small className="muted">
+            {reference.dimension} · {reference.part} · {reference.difficulty}
+          </small>
         </dialog>
       )}
     </>

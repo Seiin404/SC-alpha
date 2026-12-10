@@ -1,0 +1,241 @@
+[
+  {
+    "id": "ref-01",
+    "file": "c1-three-points.svg",
+    "title": "三分法：主体与留白",
+    "dimension": "构图",
+    "problem_types": [
+      "主体重心偏移"
+    ],
+    "kb_ids": [
+      "C1-subject-balance"
+    ],
+    "tags": [
+      "构图",
+      "三分法",
+      "全身"
+    ],
+    "part": "全身 / 构图",
+    "difficulty": "初级",
+    "tip": "把主体放在三分线交点，视线方向留出更大空间。"
+  },
+  {
+    "id": "ref-02",
+    "file": "c2-framing.svg",
+    "title": "取景与裁切：别切在关节上",
+    "dimension": "构图",
+    "problem_types": [
+      "留白与裁切不当"
+    ],
+    "kb_ids": [
+      "C2-framing"
+    ],
+    "tags": [
+      "构图",
+      "取景",
+      "留白"
+    ],
+    "part": "半身 / 构图",
+    "difficulty": "初级",
+    "tip": "头顶留白、视线留空间，避免切在关节上。"
+  },
+  {
+    "id": "ref-03",
+    "file": "s1-perspective.svg",
+    "title": "一点透视：同向边只交一个灭点",
+    "dimension": "结构透视",
+    "problem_types": [
+      "透视消失点不统一"
+    ],
+    "kb_ids": [
+      "S1-vanishing-points"
+    ],
+    "tags": [
+      "透视",
+      "一点透视",
+      "灭点"
+    ],
+    "part": "场景 / 透视",
+    "difficulty": "中级",
+    "tip": "同一朝向的平行线共享一个灭点，人物脚底落在同一地线。"
+  },
+  {
+    "id": "ref-04",
+    "file": "s2-blocks.svg",
+    "title": "球·蛋·盒·柱：体块概括",
+    "dimension": "结构透视",
+    "problem_types": [
+      "体块结构不明确"
+    ],
+    "kb_ids": [
+      "S2-volume-turn"
+    ],
+    "tags": [
+      "体块",
+      "结构",
+      "体积"
+    ],
+    "part": "全身 / 体块",
+    "difficulty": "中级",
+    "tip": "先球、蛋、盒、柱，再切轮廓；肩腰胯要有转折面。"
+  },
+  {
+    "id": "ref-05",
+    "file": "p1-head-units.svg",
+    "title": "头身比：用同一把头长量全身",
+    "dimension": "比例动态",
+    "problem_types": [
+      "人体比例失调"
+    ],
+    "kb_ids": [
+      "P1-head-body-ratio"
+    ],
+    "tags": [
+      "人体比例",
+      "头身比"
+    ],
+    "part": "全身 / 比例",
+    "difficulty": "初级",
+    "tip": "用同一头长标头顶、下巴、肩、腰、胯、膝。"
+  },
+  {
+    "id": "ref-06",
+    "file": "p2-action-line.svg",
+    "title": "动态线与重心：先定支撑脚",
+    "dimension": "比例动态",
+    "problem_types": [
+      "动态线不连贯"
+    ],
+    "kb_ids": [
+      "P2-gesture-support"
+    ],
+    "tags": [
+      "动态线",
+      "站姿",
+      "重心"
+    ],
+    "part": "全身 / 站姿",
+    "difficulty": "中级",
+    "tip": "先画头—胯—支撑脚的动态线，再挂体块。"
+  },
+  {
+    "id": "ref-07",
+    "file": "l1-stroke.svg",
+    "title": "长线：肩带动，一次拖完",
+    "dimension": "线条",
+    "problem_types": [
+      "线条抖动 / 断续"
+    ],
+    "kb_ids": [
+      "L1-stroke-continuity"
+    ],
+    "tags": [
+      "线条",
+      "长线练习",
+      "接头"
+    ],
+    "part": "手部 / 运笔",
+    "difficulty": "初级",
+    "tip": "长弧一次拖完；接笔在切线方向接。"
+  },
+  {
+    "id": "ref-08",
+    "file": "l2-line-weight.svg",
+    "title": "外粗内细：线宽层次",
+    "dimension": "线条",
+    "problem_types": [
+      "粗细层次单一"
+    ],
+    "kb_ids": [
+      "L2-line-weight"
+    ],
+    "tags": [
+      "线条",
+      "粗细",
+      "外轮廓"
+    ],
+    "part": "衣褶 / 轮廓",
+    "difficulty": "初级",
+    "tip": "外轮廓粗一档，内部褶线细一档。"
+  },
+  {
+    "id": "ref-09",
+    "file": "m1-terminator.svg",
+    "title": "明暗交界：跟着体块转",
+    "dimension": "明暗",
+    "problem_types": [
+      "明暗交界缺失"
+    ],
+    "kb_ids": [
+      "M1-light-shadow-boundary"
+    ],
+    "tags": [
+      "明暗",
+      "交界线",
+      "投影"
+    ],
+    "part": "头颈 / 手臂",
+    "difficulty": "中级",
+    "tip": "先定光源，再画沿体块转折的交界线。"
+  },
+  {
+    "id": "ref-10",
+    "file": "m2-value-steps.svg",
+    "title": "三档灰阶：反光不能亮过受光",
+    "dimension": "明暗",
+    "problem_types": [
+      "光影层次混乱"
+    ],
+    "kb_ids": [
+      "M2-value-order"
+    ],
+    "tags": [
+      "明暗",
+      "色阶",
+      "反光"
+    ],
+    "part": "球体 / 材质",
+    "difficulty": "中级",
+    "tip": "压成亮中暗三档，反光永远暗于受光面。"
+  },
+  {
+    "id": "ref-11",
+    "file": "q1-overlap.svg",
+    "title": "前后遮挡：后景线要断开",
+    "dimension": "空间质感",
+    "problem_types": [
+      "前后层次弱"
+    ],
+    "kb_ids": [
+      "Q1-depth-overlap"
+    ],
+    "tags": [
+      "空间",
+      "遮挡",
+      "前后关系"
+    ],
+    "part": "人物 / 道具",
+    "difficulty": "中级",
+    "tip": "前景粗实、后景细淡，遮挡处后景线断开。"
+  },
+  {
+    "id": "ref-12",
+    "file": "q2-material.svg",
+    "title": "材质：发束、衣褶、金属",
+    "dimension": "空间质感",
+    "problem_types": [
+      "材质表现单一"
+    ],
+    "kb_ids": [
+      "Q2-material-cues"
+    ],
+    "tags": [
+      "材质",
+      "头发",
+      "布料"
+    ],
+    "part": "头发 / 衣物 / 金属",
+    "difficulty": "进阶",
+    "tip": "头发顺发束，布料顺受力，金属留硬边高光。"
+  }
+]

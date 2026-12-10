@@ -144,6 +144,18 @@ test(
     );
     const allCards = await get("kb");
     assert.equal(allCards.length, cards.length);
+    const referenceList = await get("references");
+    assert.equal(referenceList.length, 12);
+    const referenceFile = await fetch(base + "references/" + referenceList[0].file);
+    assert.equal(referenceFile.status, 200);
+    assert.match(referenceFile.headers.get("content-type") || "", /svg/);
+    assert.ok(
+      allCards.every((card) =>
+        card.reference_assets.every((file) =>
+          referenceList.some((ref) => ref.file === file),
+        ),
+      ),
+    );
     for (const dimension of [
       "构图",
       "结构透视",

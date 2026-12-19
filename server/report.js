@@ -8,6 +8,19 @@ const sameKeys = (value, shape) =>
   value &&
   Object.keys(value).sort().join("|") === Object.keys(shape).sort().join("|");
 export function validateReport(r) {
+  const validBbox = (bbox) =>
+    bbox === null ||
+    (Array.isArray(bbox) &&
+      bbox.length === 4 &&
+      bbox.every((n) => Number.isFinite(n) && n >= 0 && n <= 1000) &&
+      bbox[0] < bbox[2] &&
+      bbox[1] < bbox[3]);
+  const validAdvice = (advice) =>
+    advice === null ||
+    (sameKeys(advice, sample.issues[0].beginner_advice) &&
+      Array.isArray(advice.steps) &&
+      advice.steps.every((s) => typeof s === "string") &&
+      typeof advice.why === "string");
   const validIssue = (i) =>
     sameKeys(i, sample.issues[0]) &&
     dimensions.includes(i.dimension) &&
@@ -17,15 +30,8 @@ export function validateReport(r) {
     ["id", "problem_type", "kb_ref_id", "advanced_hint"].every(
       (k) => typeof i[k] === "string" && i[k].length,
     ) &&
-    sameKeys(i.beginner_advice, sample.issues[0].beginner_advice) &&
-    Array.isArray(i.beginner_advice.steps) &&
-    i.beginner_advice.steps.every((s) => typeof s === "string") &&
-    typeof i.beginner_advice.why === "string" &&
-    Array.isArray(i.bbox) &&
-    i.bbox.length === 4 &&
-    i.bbox.every((n) => Number.isFinite(n) && n >= 0 && n <= 1000) &&
-    i.bbox[0] < i.bbox[2] &&
-    i.bbox[1] < i.bbox[3];
+    validAdvice(i.beginner_advice) &&
+    validBbox(i.bbox);
   if (
     !(
       sameKeys(r, sample) &&

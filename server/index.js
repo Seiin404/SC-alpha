@@ -2,12 +2,13 @@ import express from "express";
 import multer from "multer";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { writeFile, unlink } from "node:fs/promises";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFile, writeFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   db,
   getMode,
+  getTone,
   hasDiagnosed,
   history,
   versions,
@@ -15,7 +16,9 @@ import {
   uploads,
   userId,
 } from "./db.js";
-import { mockDiagnose } from "./report.js";
+import { mockDiagnose, validateReport } from "./report.js";
+import { diagnoseArtwork } from "./services/diagnosePipeline.js";
+import { VlmError, isMock } from "./services/vlmClient.js";
 
 const referenceDir = path.join(root, "server/assets/references");
 const referenceCatalog = JSON.parse(
@@ -23,9 +26,17 @@ const referenceCatalog = JSON.parse(
 );
 const benchmarkDir = path.join(referenceDir, "benchmarks");
 const benchmarkCatalogPath = path.join(benchmarkDir, "benchmarks.json");
-const benchmarkCatalog = existsSync(benchmarkCatalogPath)
-  ? JSON.parse(readFileSync(benchmarkCatalogPath, "utf8"))
-  : [];
+const benchmarkCatalog = (
+  existsSync(benchmarkCatalogPath)
+    ? JSON.parse(readFileSync(benchmarkCatalogPath, "utf8"))
+    : []
+).filter((item) =>
+  [item.file, item.thumb].every((file) => {
+    if (!file) return false;
+    const candidate = path.join(benchmarkDir, file);
+    return existsSync(candidate) && statSync(candidate).size > 0;
+  }),
+);
 const benchmarkFiles = new Set(
   benchmarkCatalog.flatMap((item) => [item.file, item.thumb]),
 );
@@ -58,13 +69,22 @@ const upload = multer({
 app.get("/api/health", (req, res) =>
   res.json({ ok: true, service: "sketchcoach-api" }),
 );
-app.get("/api/mode", (req, res) => res.json({ mode: getMode() }));
+app.get("/api/mode", (req, res) =>
+  res.json({ mode: getMode(), tone: getTone() }),
+);
 app.post("/api/mode", (req, res) => {
   const mode = req.body?.mode;
   if (!["beginner", "advanced"].includes(mode))
     return bad(res, "请选择有效的练习模式");
   db.prepare("UPDATE users SET mode=? WHERE id=?").run(mode, userId);
   res.json({ mode });
+});
+app.post("/api/tone", (req, res) => {
+  const tone = req.body?.tone;
+  if (!["friendly", "objective"].includes(tone))
+    return bad(res, "请选择有效的措辞方式");
+  db.prepare("UPDATE users SET tone=? WHERE id=?").run(tone, userId);
+  res.json({ tone });
 });
 app.get("/api/kb", (req, res) => {
   const { dimension = null, tag = null } = req.query;
@@ -171,14 +191,21 @@ app.get("/api/artworks/:id", (req, res) => {
       "SELECT result_json FROM diagnoses WHERE artwork_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
     )
     .get(a.id);
+  const diagnoses = db
+    .prepare(
+      `SELECT id, mode_snapshot, created_at FROM diagnoses
+       WHERE artwork_id=? ORDER BY created_at DESC, rowid DESC`,
+    )
+    .all(a.id);
   res.json({
     ...a,
     versions: versions(a.id, all),
     requires_self_eval: !hasDiagnosed(),
     diagnosis: d ? JSON.parse(d.result_json) : null,
+    diagnoses,
   });
 });
-app.post("/api/artworks/:id/diagnose", (req, res) => {
+app.post("/api/artworks/:id/diagnose", async (req, res) => {
   const a = owned(req.params.id);
   if (!a) return missing(res);
   const evaluation = req.body?.self_eval;
@@ -189,7 +216,41 @@ app.post("/api/artworks/:id/diagnose", (req, res) => {
     return bad(res, "自评须为 1000 字以内的文本");
   if (!hasDiagnosed() && !evaluation?.trim())
     return bad(res, "首次诊断请先写下自评");
-  const report = mockDiagnose(a, getMode());
+  const mode = getMode();
+  let report;
+  try {
+    if (isMock()) {
+      report = mockDiagnose(a, mode);
+    } else {
+      const image = await readFile(
+        path.join(uploads, path.basename(a.image_path)),
+      );
+      report = await diagnoseArtwork(a, image);
+    }
+  } catch (error) {
+    console.error("diagnose:", error.message, error.detail || "");
+    if (error instanceof VlmError && error.status === 429)
+      return res
+        .status(429)
+        .json({ error: "今日视觉模型调用额度已用完，请明天再试" });
+    if (error instanceof VlmError && error.status === 503)
+      return res.status(503).json({ error: "视觉模型未配置或资料库为空" });
+    if (
+      error instanceof VlmError &&
+      /未生成可定位问题/.test(error.message)
+    )
+      return res
+        .status(502)
+        .json({ error: "本次没有生成可定位的问题，请重试" });
+    if (
+      error instanceof VlmError &&
+      /超时|网络/.test(`${error.message} ${error.detail || ""}`)
+    )
+      return res.status(504).json({ error: "模型响应超时，请稍后重试" });
+    return res
+      .status(502)
+      .json({ error: "视觉诊断服务暂时不可用，请稍后重试" });
+  }
   db.prepare("INSERT INTO diagnoses VALUES(?,?,?,?,?,?)").run(
     report.diagnosis_id,
     a.id,
@@ -198,7 +259,116 @@ app.post("/api/artworks/:id/diagnose", (req, res) => {
     JSON.stringify(report),
     report.created_at,
   );
+  db.prepare("UPDATE artworks SET hidden = 0 WHERE id = ?").run(a.id);
   res.status(201).json(report);
+});
+app.patch("/api/diagnoses/:diagnosisId/issues/:index/bbox", (req, res) => {
+  const diagnosisId = req.params.diagnosisId;
+  const index = Number(req.params.index);
+  const row = db
+    .prepare(
+      `SELECT d.id, d.result_json FROM diagnoses d
+       JOIN artworks a ON a.id = d.artwork_id
+       WHERE d.id = ? AND a.user_id = ?`,
+    )
+    .get(diagnosisId, userId);
+  if (!row) return res.status(404).json({ error: "报告不存在" });
+  let report;
+  try {
+    report = JSON.parse(row.result_json);
+  } catch {
+    return res.status(500).json({ error: "报告数据损坏" });
+  }
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= (report.issues?.length || 0)
+  )
+    return bad(res, "问题不存在");
+  const raw = req.body?.bbox;
+  if (!Array.isArray(raw) || raw.length !== 4)
+    return bad(res, "框选必须是四个坐标");
+  const bbox = raw.map((value) =>
+    Math.max(0, Math.min(1000, Math.round(Number(value)))),
+  );
+  if (!bbox.every(Number.isFinite)) return bad(res, "框选坐标无效");
+  const area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+  if (bbox[0] >= bbox[2] || bbox[1] >= bbox[3] || area < 1000 || area > 950000)
+    return bad(res, "框选范围无效");
+  report.issues[index].bbox = bbox;
+  try {
+    validateReport(report);
+  } catch {
+    return bad(res, "报告校验失败");
+  }
+  db.prepare("UPDATE diagnoses SET result_json = ? WHERE id = ?").run(
+    JSON.stringify(report),
+    diagnosisId,
+  );
+  res.json(report);
+});
+app.get("/api/diagnoses/:diagnosisId", (req, res) => {
+  const row = db
+    .prepare(
+      `SELECT d.result_json FROM diagnoses d
+       JOIN artworks a ON a.id = d.artwork_id
+       WHERE d.id = ? AND a.user_id = ?`,
+    )
+    .get(req.params.diagnosisId, userId);
+  if (!row) return res.status(404).json({ error: "报告不存在" });
+  res.json(JSON.parse(row.result_json));
+});
+app.delete("/api/diagnoses/:diagnosisId", (req, res) => {
+  const diagnosisId = req.params.diagnosisId;
+  const row = db
+    .prepare(
+      `SELECT d.id, d.artwork_id FROM diagnoses d
+       JOIN artworks a ON a.id = d.artwork_id
+       WHERE d.id = ? AND a.user_id = ?`,
+    )
+    .get(diagnosisId, userId);
+  if (!row) return res.status(404).json({ error: "报告不存在" });
+  let remaining = 0;
+  db.transaction(() => {
+    db.prepare("DELETE FROM qa_messages WHERE diagnosis_id = ?").run(
+      diagnosisId,
+    );
+    db.prepare("DELETE FROM diagnoses WHERE id = ?").run(diagnosisId);
+    remaining = db
+      .prepare("SELECT COUNT(*) AS count FROM diagnoses WHERE artwork_id = ?")
+      .get(row.artwork_id).count;
+    if (remaining === 0)
+      db.prepare("UPDATE artworks SET hidden = 1 WHERE id = ?").run(
+        row.artwork_id,
+      );
+  })();
+  const latest = db
+    .prepare(
+      `SELECT result_json FROM diagnoses WHERE artwork_id=?
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+    )
+    .get(row.artwork_id);
+  res.json({
+    ok: true,
+    diagnosis: latest ? JSON.parse(latest.result_json) : null,
+    hidden: remaining === 0,
+  });
+});
+app.delete("/api/artworks/:id/diagnoses", (req, res) => {
+  const a = owned(req.params.id);
+  if (!a) return missing(res);
+  const count = db
+    .prepare("SELECT COUNT(*) AS count FROM diagnoses WHERE artwork_id=?")
+    .get(a.id).count;
+  if (!count) return bad(res, "没有可删除的诊断记录");
+  db.transaction(() => {
+    db.prepare(
+      "DELETE FROM qa_messages WHERE diagnosis_id IN (SELECT id FROM diagnoses WHERE artwork_id=?)",
+    ).run(a.id);
+    db.prepare("DELETE FROM diagnoses WHERE artwork_id=?").run(a.id);
+    db.prepare("UPDATE artworks SET hidden=1 WHERE id=?").run(a.id);
+  })();
+  res.json({ ok: true, deleted: count, hidden: true });
 });
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);

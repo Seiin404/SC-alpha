@@ -36,17 +36,32 @@ CREATE TABLE IF NOT EXISTS qa_messages (
 CREATE TABLE IF NOT EXISTS kb_cards (
   kb_id TEXT PRIMARY KEY NOT NULL, dimension TEXT NOT NULL, problem_type TEXT NOT NULL, tags_json TEXT NOT NULL, card_json TEXT NOT NULL
 );`);
+const artworkColumns = db.prepare("PRAGMA table_info(artworks)").all();
+if (!artworkColumns.some((column) => column.name === "title"))
+  db.exec("ALTER TABLE artworks ADD COLUMN title TEXT");
+if (!artworkColumns.some((column) => column.name === "hidden")) {
+  db.exec(
+    "ALTER TABLE artworks ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0",
+  );
+  // 升级前就已没有诊断记录的旧作品，视为已被清空，不再出现在作品历史里。
+  db.exec(
+    "UPDATE artworks SET hidden=1 WHERE id NOT IN (SELECT DISTINCT artwork_id FROM diagnoses)",
+  );
+}
 if (
   !db
-    .prepare("PRAGMA table_info(artworks)")
+    .prepare("PRAGMA table_info(users)")
     .all()
-    .some((column) => column.name === "title")
+    .some((column) => column.name === "tone")
 )
-  db.exec("ALTER TABLE artworks ADD COLUMN title TEXT");
+  db.exec("ALTER TABLE users ADD COLUMN tone TEXT");
 export const userId = 1;
 db.prepare(
-  "INSERT OR IGNORE INTO users VALUES (?, 'local', 'beginner', ?)",
+  "INSERT OR IGNORE INTO users(id, username, mode, created_at) VALUES (?, 'local', 'beginner', ?)",
 ).run(userId, new Date().toISOString());
+db.prepare(
+  "UPDATE users SET tone='friendly' WHERE tone IS NULL OR tone NOT IN ('friendly','objective')",
+).run();
 const cards = JSON.parse(
   readFileSync(path.join(root, "kb_cards.sample.json"), "utf8"),
 );
@@ -65,6 +80,10 @@ db.transaction(() => {
 })();
 export const getMode = () =>
   db.prepare("SELECT mode FROM users WHERE id=?").get(userId).mode;
+export const getTone = () => {
+  const tone = db.prepare("SELECT tone FROM users WHERE id=?").get(userId)?.tone;
+  return tone === "objective" ? "objective" : "friendly";
+};
 export const hasDiagnosed = () =>
   !!db
     .prepare(
@@ -75,7 +94,7 @@ const listing =
   db.prepare(`SELECT a.id,a.title,a.goal_text,a.parent_artwork_id,a.created_at,
   (SELECT d.mode_snapshot FROM diagnoses d WHERE d.artwork_id=a.id
    ORDER BY d.created_at ASC,d.rowid ASC LIMIT 1) AS first_diagnosis_mode
-  FROM artworks a WHERE a.user_id=? ORDER BY a.created_at DESC,a.id DESC`);
+  FROM artworks a WHERE a.user_id=? AND a.hidden=0 ORDER BY a.created_at DESC,a.id DESC`);
 export function history() {
   return listing
     .all(userId)

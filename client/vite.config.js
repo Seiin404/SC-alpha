@@ -5,6 +5,12 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     watch: { ignored: (path) => path.includes(".tmpdir") },
-    proxy: { "/api": process.env.SKETCHCOACH_API || "http://127.0.0.1:3001" },
+    proxy: {
+      "/api": {
+        target: process.env.SKETCHCOACH_API || "http://127.0.0.1:3001",
+        timeout: 240000,
+        proxyTimeout: 240000,
+      },
+    },
   },
 });

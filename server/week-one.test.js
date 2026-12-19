@@ -33,7 +33,13 @@ test(
       child = spawn(process.execPath, ["index.js"], {
         cwd: new URL("./", import.meta.url),
         windowsHide: true,
-        env: { ...process.env, SKETCHCOACH_DATA_ROOT: temp, PORT: "0" },
+        env: {
+          ...process.env,
+          SKETCHCOACH_DATA_ROOT: temp,
+          USE_MOCK: "true",
+          SKETCHCOACH_MODEL: "mock",
+          PORT: "0",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let output = "";
@@ -91,6 +97,12 @@ test(
       service: "sketchcoach-api",
     });
     assert.equal((await post("mode", { mode: "invalid" })).status, 400);
+    const initialMode = await get("mode");
+    assert.equal(initialMode.mode, "beginner");
+    assert.equal(initialMode.tone, "friendly");
+    assert.equal((await post("tone", { tone: "invalid" })).status, 400);
+    assert.equal((await post("tone", { tone: "objective" })).status, 200);
+    assert.equal((await get("mode")).tone, "objective");
     assert.equal((await post("mode", { mode: "advanced" })).status, 200);
     assert.equal((await upload(Buffer.from("invalid image"))).status, 400);
     assert.equal((await upload(bytes, 999)).status, 400);
@@ -108,7 +120,9 @@ test(
     assert.equal((await get("artworks"))[0].title, "头肩练习");
     await stop();
     await start();
-    assert.equal((await get("mode")).mode, "advanced");
+    const persistedMode = await get("mode");
+    assert.equal(persistedMode.mode, "advanced");
+    assert.equal(persistedMode.tone, "objective");
     assert.equal((await get("artworks"))[0].id, art.id);
     const detail = await get(route);
     assert.equal(detail.diagnosis, null);
@@ -152,7 +166,7 @@ test(
     const benchmarkList = await get("benchmarks");
     assert.ok(Array.isArray(benchmarkList));
     if (benchmarkList.length) {
-      assert.equal(benchmarkList.length, 12);
+      assert.equal(benchmarkList.length, 10);
       const benchmarkImage = await fetch(
         base + "benchmarks/" + benchmarkList[0].file,
       );
@@ -207,5 +221,15 @@ test(
     );
     assert.equal((await patch(route, { title: "" })).status, 200);
     assert.equal((await get(route)).title, null);
+    const finalDetail = await get(route);
+    const bulk = await fetch(base + "artworks/" + art.id + "/diagnoses", {
+      method: "DELETE",
+    });
+    assert.equal(bulk.status, 200);
+    const bulkBody = await bulk.json();
+    assert.equal(bulkBody.deleted, finalDetail.diagnoses.length);
+    assert.equal(bulkBody.hidden, true);
+    assert.equal((await fetch(base + route)).status, 404);
+    assert.ok(!(await get("artworks")).some((item) => item.id === art.id));
   },
 );

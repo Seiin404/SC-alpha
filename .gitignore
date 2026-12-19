@@ -4,6 +4,7 @@ node_modules/
 # Secrets & env
 .env
 .env.local
+apikey.env
 
 # Local runtime uploads & databases
 server/uploads/
@@ -24,4 +25,19 @@ test_artworks/
 
 # External benchmark artworks (not licensed for redistribution)
 server/assets/references/benchmarks/
+server/assets/references/benchmarks_external/
 .DS_Store
+
+# Local demo/inspection artifacts (may contain uploaded artwork)
+/bare-viewer.html
+/bare-viewer.png
+/bbox-*.png
+/bulk-delete.png
+/diagnoses-history.png
+/frontend-report.png
+/history-view.png
+/issue2-*.png
+/loading.png
+/mode-change-prompt.png
+/tone-dialog.png
+/tone-mobile.png

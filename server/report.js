@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { detectPromptInjection } from "./services/promptSecurity.js";
 const sample = JSON.parse(
   readFileSync(new URL("../diagnosis.sample.json", import.meta.url), "utf8"),
 );
@@ -54,9 +55,47 @@ export function validateReport(r) {
           r.summary.radar[k] <= 5,
       )
     ) ||
-    /描摹|覆盖原图|照着描/.test(JSON.stringify(r))
+    /描摹|叠图|覆盖原图|照着描/.test(JSON.stringify(r))
   )
     throw new Error("报告未通过校验");
+
+  const summaryText = [...r.summary.three_sentences, r.summary.next_focus].join(
+    "\n",
+  );
+  if (detectPromptInjection(summaryText))
+    throw new Error("报告总结包含疑似注入指令");
+
+  // 总结重点必须与画面问题或六维基本功相关；拦截“被用户目标改写成任意标记”的总结。
+  const focusAnchors = [
+    ...r.issues.flatMap((issue) => [
+      issue.id,
+      issue.dimension,
+      issue.problem_type,
+      issue.kb_ref_id,
+    ]),
+    "构图",
+    "结构",
+    "透视",
+    "比例",
+    "动态",
+    "线条",
+    "明暗",
+    "空间",
+    "质感",
+    "轮廓",
+    "造型",
+    "头身",
+    "肩线",
+    "主体",
+    "光线",
+    "完整",
+    "清晰",
+    "练习",
+    "线宽",
+    "遮挡",
+  ];
+  if (!focusAnchors.some((anchor) => anchor && r.summary.next_focus.includes(anchor)))
+    throw new Error("报告练习重点未锚定画面问题");
 }
 export function mockDiagnose(artwork, mode) {
   const r = structuredClone(sample);

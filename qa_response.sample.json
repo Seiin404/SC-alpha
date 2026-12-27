@@ -1,0 +1,47 @@
+{
+  "diagnosis_id": "diag_20261219_001",
+  "limit": 5,
+  "used": 2,
+  "remaining": 3,
+  "locked": false,
+  "messages": [
+    {
+      "id": 1,
+      "role": "user",
+      "content": "右手腕和袖口这里感觉怪怪的，怎么改？",
+      "focus_boxes": [],
+      "kb_refs": [],
+      "created_at": "2026-12-19T14:50:00Z"
+    },
+    {
+      "id": 2,
+      "role": "assistant",
+      "content": "右手腕衔接前臂处缺少圆柱转折，袖口轮廓紧贴手腕显得僵硬。建议先在旁侧草稿用两个圆柱定出前臂与手掌的朝向，再让袖口向外留出厚度空间，不要直接在原轮廓上描改。",
+      "focus_boxes": [
+        {
+          "label": "右手腕与袖口衔接处",
+          "bbox": [610, 480, 740, 620],
+          "note": "先用圆柱定前臂朝向，再给袖口留出厚度空间"
+        }
+      ],
+      "kb_refs": ["S2-body-block"],
+      "created_at": "2026-12-19T14:50:04Z"
+    },
+    {
+      "id": 3,
+      "role": "user",
+      "content": "平时每天只有 20 分钟，怎么练习线条稳定性？",
+      "focus_boxes": [],
+      "kb_refs": [],
+      "created_at": "2026-12-19T14:52:10Z"
+    },
+    {
+      "id": 4,
+      "role": "assistant",
+      "content": "每天前 5 分钟先做两点连长线热身，运笔用手腕和前臂带动而不是蹭短线；接着挑 1 张简单立绘做大轮廓分组练习，刻意区分外轮廓粗线与内部发丝细线。",
+      "focus_boxes": [],
+      "kb_refs": ["L2-line-weight"],
+      "created_at": "2026-12-19T14:52:14Z"
+    }
+  ]
+}

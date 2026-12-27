@@ -19,6 +19,8 @@ import {
 import { mockDiagnose, validateReport } from "./report.js";
 import { diagnoseArtwork } from "./services/diagnosePipeline.js";
 import { VlmError, isMock } from "./services/vlmClient.js";
+import { askQuestion, getQaState, QaError, releaseQaForDiagnoses } from "./services/qaEngine.js";
+import { detectPromptInjection } from "./services/promptSecurity.js";
 
 const referenceDir = path.join(root, "server/assets/references");
 const referenceCatalog = JSON.parse(
@@ -61,6 +63,12 @@ app.use(express.json({ limit: "16kb" }));
 const bad = (res, message) => res.status(400).json({ error: message });
 const missing = (res) => res.status(404).json({ error: "找不到这件作品" });
 const owned = (id) =>
+  db
+    .prepare(
+      "SELECT * FROM artworks WHERE id=? AND user_id=? AND hidden=0 AND deleted_at IS NULL",
+    )
+    .get(id, userId);
+const ownedAny = (id) =>
   db.prepare("SELECT * FROM artworks WHERE id=? AND user_id=?").get(id, userId);
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -120,17 +128,26 @@ app.patch("/api/artworks/:id", (req, res) => {
   if (typeof raw !== "string") return bad(res, "作品名须为文本");
   const title = raw.trim();
   if (title.length > 40) return bad(res, "作品名最多 40 个字符");
-  db.prepare("UPDATE artworks SET title=? WHERE id=?").run(
-    title || null,
-    artwork.id,
-  );
-  res.json(history().find((row) => row.id === artwork.id));
+  const updated = db
+    .prepare(
+      "UPDATE artworks SET title=? WHERE id=? AND user_id=? AND hidden=0 AND deleted_at IS NULL",
+    )
+    .run(title || null, artwork.id, userId);
+  if (!updated.changes) return missing(res);
+  const row = history().find((item) => item.id === artwork.id);
+  if (!row) return missing(res);
+  res.json(row);
 });
 app.post("/api/artworks", upload.single("image"), async (req, res) => {
   if (!req.file) return bad(res, "请选择一张图片");
   const { goal_text = "", parent_artwork_id: parent } = req.body;
   if (typeof goal_text !== "string" || goal_text.length > 500)
     return bad(res, "练习目标最多 500 字");
+  if (detectPromptInjection(goal_text))
+    return res.status(400).json({
+      error: "练习目标只能描述想练习的内容，不能包含修改系统规则的指令",
+      code: "prompt_injection",
+    });
   if (
     parent !== undefined &&
     (typeof parent !== "string" || !/^[1-9]\d*$/.test(parent) || !owned(parent))
@@ -160,17 +177,29 @@ app.post("/api/artworks", upload.single("image"), async (req, res) => {
   await writeFile(absolute, bytes, { flag: "wx" });
   let id;
   try {
-    id = db
-      .prepare(
-        "INSERT INTO artworks(user_id,image_path,goal_text,parent_artwork_id,created_at) VALUES(?,?,?,?,?)",
-      )
-      .run(
-        userId,
-        "uploads/" + filename,
-        goal_text.trim(),
-        parent ?? null,
-        new Date().toISOString(),
-      ).lastInsertRowid;
+    id = db.transaction(() => {
+      let parentId = parent ? Number(parent) : null;
+      if (parentId) {
+        const aliveParent = db
+          .prepare(
+            "SELECT 1 FROM artworks WHERE id=? AND user_id=? AND hidden=0 AND deleted_at IS NULL",
+          )
+          .get(parentId, userId);
+        // 图片处理期间父作品可能已被永久删除；修订稿保留并解除关联。
+        if (!aliveParent) parentId = null;
+      }
+      return db
+        .prepare(
+          "INSERT INTO artworks(user_id,image_path,goal_text,parent_artwork_id,created_at) VALUES(?,?,?,?,?)",
+        )
+        .run(
+          userId,
+          "uploads/" + filename,
+          goal_text.trim(),
+          parentId,
+          new Date().toISOString(),
+        ).lastInsertRowid;
+    }).immediate();
   } catch (error) {
     await unlink(absolute);
     throw error;
@@ -214,6 +243,11 @@ app.post("/api/artworks/:id/diagnose", async (req, res) => {
     (typeof evaluation !== "string" || evaluation.length > 1000)
   )
     return bad(res, "自评须为 1000 字以内的文本");
+  if (detectPromptInjection(evaluation) || detectPromptInjection(a.goal_text))
+    return res.status(400).json({
+      error: "作品自评或练习目标中包含试图修改系统规则的指令，无法进行诊断",
+      code: "prompt_injection",
+    });
   if (!hasDiagnosed() && !evaluation?.trim())
     return bad(res, "首次诊断请先写下自评");
   const mode = getMode();
@@ -228,7 +262,11 @@ app.post("/api/artworks/:id/diagnose", async (req, res) => {
       report = await diagnoseArtwork(a, image);
     }
   } catch (error) {
-    console.error("diagnose:", error.message, error.detail || "");
+    console.error(
+      "diagnose:",
+      error.name || "Error",
+      Number.isInteger(error.status) ? error.status : "",
+    );
     if (error instanceof VlmError && error.status === 429)
       return res
         .status(429)
@@ -251,15 +289,35 @@ app.post("/api/artworks/:id/diagnose", async (req, res) => {
       .status(502)
       .json({ error: "视觉诊断服务暂时不可用，请稍后重试" });
   }
-  db.prepare("INSERT INTO diagnoses VALUES(?,?,?,?,?,?)").run(
-    report.diagnosis_id,
-    a.id,
-    report.mode_snapshot,
-    evaluation?.trim() ? JSON.stringify(evaluation.trim()) : null,
-    JSON.stringify(report),
-    report.created_at,
-  );
-  db.prepare("UPDATE artworks SET hidden = 0 WHERE id = ?").run(a.id);
+  const testDelay = isMock()
+    ? Math.min(
+        5000,
+        Math.max(0, Number(process.env.SKETCHCOACH_TEST_DIAGNOSE_DELAY_MS || 0)),
+      )
+    : 0;
+  if (testDelay > 0)
+    await new Promise((resolve) => setTimeout(resolve, testDelay));
+  let saved = false;
+  db.transaction(() => {
+    const alive = db
+      .prepare(
+        "SELECT 1 FROM artworks WHERE id=? AND user_id=? AND hidden=0 AND deleted_at IS NULL",
+      )
+      .get(a.id, userId);
+    if (!alive) return;
+    db.prepare("INSERT INTO diagnoses VALUES(?,?,?,?,?,?)").run(
+      report.diagnosis_id,
+      a.id,
+      report.mode_snapshot,
+      evaluation?.trim() ? JSON.stringify(evaluation.trim()) : null,
+      JSON.stringify(report),
+      report.created_at,
+    );
+    db.prepare("UPDATE artworks SET hidden = 0 WHERE id = ?").run(a.id);
+    saved = true;
+  }).immediate();
+  if (!saved)
+    return res.status(409).json({ error: "作品已删除，本次诊断未保存" });
   res.status(201).json(report);
 });
 app.patch("/api/diagnoses/:diagnosisId/issues/:index/bbox", (req, res) => {
@@ -318,6 +376,37 @@ app.get("/api/diagnoses/:diagnosisId", (req, res) => {
   if (!row) return res.status(404).json({ error: "报告不存在" });
   res.json(JSON.parse(row.result_json));
 });
+app.get("/api/diagnoses/:diagnosisId/qa", (req, res) => {
+  try {
+    res.json(getQaState(req.params.diagnosisId));
+  } catch (error) {
+    if (error instanceof QaError)
+      return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+});
+app.post("/api/diagnoses/:diagnosisId/qa", async (req, res) => {
+  const question = req.body?.question ?? req.body?.content;
+  if (
+    typeof question !== "string" ||
+    !question.trim() ||
+    question.trim().length > 500
+  )
+    return bad(res, "问题须为 500 字以内的文本");
+  try {
+    res.json(await askQuestion(req.params.diagnosisId, question.trim()));
+  } catch (error) {
+    if (error instanceof QaError) {
+      console.error("qa:", error.code || "qa_error", error.status);
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
+    }
+    console.error("qa: unexpected", error.name || "Error");
+    res.status(500).json({ error: "追问失败，请重试" });
+  }
+});
 app.delete("/api/diagnoses/:diagnosisId", (req, res) => {
   const diagnosisId = req.params.diagnosisId;
   const row = db
@@ -330,6 +419,7 @@ app.delete("/api/diagnoses/:diagnosisId", (req, res) => {
   if (!row) return res.status(404).json({ error: "报告不存在" });
   let remaining = 0;
   db.transaction(() => {
+    releaseQaForDiagnoses([diagnosisId]);
     db.prepare("DELETE FROM qa_messages WHERE diagnosis_id = ?").run(
       diagnosisId,
     );
@@ -341,7 +431,7 @@ app.delete("/api/diagnoses/:diagnosisId", (req, res) => {
       db.prepare("UPDATE artworks SET hidden = 1 WHERE id = ?").run(
         row.artwork_id,
       );
-  })();
+  }).immediate();
   const latest = db
     .prepare(
       `SELECT result_json FROM diagnoses WHERE artwork_id=?
@@ -362,13 +452,63 @@ app.delete("/api/artworks/:id/diagnoses", (req, res) => {
     .get(a.id).count;
   if (!count) return bad(res, "没有可删除的诊断记录");
   db.transaction(() => {
+    const ids = db
+      .prepare("SELECT id FROM diagnoses WHERE artwork_id=?")
+      .all(a.id)
+      .map((row) => row.id);
+    releaseQaForDiagnoses(ids);
+    db.prepare("DELETE FROM qa_messages WHERE diagnosis_id IN (SELECT id FROM diagnoses WHERE artwork_id=?)").run(a.id);
+    db.prepare("DELETE FROM diagnoses WHERE artwork_id=?").run(a.id);
+    db.prepare("UPDATE artworks SET hidden=1 WHERE id=?").run(a.id);
+  }).immediate();
+  res.json({ ok: true, deleted: count, hidden: true });
+});
+app.delete("/api/artworks/:id", async (req, res) => {
+  const a = ownedAny(req.params.id);
+  if (!a) return missing(res);
+  let deleted = 0;
+  db.transaction(() => {
+    const ids = db
+      .prepare("SELECT id FROM diagnoses WHERE artwork_id=?")
+      .all(a.id)
+      .map((row) => row.id);
+    releaseQaForDiagnoses(ids);
     db.prepare(
       "DELETE FROM qa_messages WHERE diagnosis_id IN (SELECT id FROM diagnoses WHERE artwork_id=?)",
     ).run(a.id);
     db.prepare("DELETE FROM diagnoses WHERE artwork_id=?").run(a.id);
-    db.prepare("UPDATE artworks SET hidden=1 WHERE id=?").run(a.id);
-  })();
-  res.json({ ok: true, deleted: count, hidden: true });
+    db.prepare(
+      "UPDATE artworks SET parent_artwork_id=NULL WHERE parent_artwork_id=?",
+    ).run(a.id);
+    // 保留不可复用的隐藏行作为墓碑，避免旧删除地址误伤新作品；同时清除标题和目标。
+    db.prepare(
+      `UPDATE artworks
+       SET hidden=1, deleted_at=COALESCE(deleted_at, ?), title=NULL, goal_text=''
+       WHERE id=?`,
+    ).run(new Date().toISOString(), a.id);
+    deleted = 1;
+  }).immediate();
+  let imageDeleted = false;
+  try {
+    await unlink(path.join(uploads, path.basename(a.image_path)));
+    imageDeleted = true;
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      console.error("delete artwork file:", error.code || error.name);
+      return res.status(500).json({
+        ok: false,
+        id: a.id,
+        deleted,
+        error: "作品图片删除失败，请重试",
+      });
+    }
+  }
+  res.json({
+    ok: true,
+    id: a.id,
+    deleted,
+    image_deleted: imageDeleted,
+  });
 });
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
@@ -378,7 +518,7 @@ app.use((error, req, res, next) => {
       .json({ error: "请上传一张 10 MB 以内的图片" });
   if (error.status && error.status < 500)
     return res.status(error.status).json({ error: "请求内容无效" });
-  console.error(error.message);
+  console.error("request failed:", error.name || "Error");
   res.status(500).json({ error: "保存失败，请重试" });
 });
 const server = app.listen(Number(process.env.PORT ?? 3001), "127.0.0.1", () =>

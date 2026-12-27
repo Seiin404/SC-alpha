@@ -231,5 +231,18 @@ test(
     assert.equal(bulkBody.hidden, true);
     assert.equal((await fetch(base + route)).status, 404);
     assert.ok(!(await get("artworks")).some((item) => item.id === art.id));
+    const uploadsBefore = await readdir(path.join(temp, "uploads"));
+    const removed = await fetch(base + route, { method: "DELETE" });
+    assert.equal(removed.status, 200);
+    assert.equal((await removed.json()).deleted, 1);
+    assert.equal((await fetch(base + route)).status, 404);
+    assert.equal(
+      (await get("artworks/" + revision.id)).parent_artwork_id,
+      null,
+    );
+    assert.equal(
+      (await readdir(path.join(temp, "uploads"))).length,
+      uploadsBefore.length - 1,
+    );
   },
 );

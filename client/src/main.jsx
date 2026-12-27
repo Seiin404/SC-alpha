@@ -23,7 +23,12 @@ async function api(path, options) {
   const data = await response
     .json()
     .catch(() => ({ error: "无法连接本地服务" }));
-  if (!response.ok) throw Error(data.error || "请求失败，请重试");
+  if (!response.ok) {
+    const error = Error(data.error || "请求失败，请重试");
+    error.status = response.status;
+    error.code = data.code;
+    throw error;
+  }
   return data;
 }
 const post = (body) => ({
@@ -32,6 +37,144 @@ const post = (body) => ({
   body: JSON.stringify(body),
 });
 const patch = (body) => ({ ...post(body), method: "PATCH" });
+function inlineMarkdown(text) {
+  const pattern =
+    /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
+  const nodes = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > lastIndex)
+      nodes.push(text.slice(lastIndex, match.index));
+    const token = match[0];
+    if (token.startsWith("***"))
+      nodes.push(
+        <strong key={match.index}>
+          <em>{token.slice(3, -3)}</em>
+        </strong>,
+      );
+    else if (token.startsWith("**") || token.startsWith("__"))
+      nodes.push(<strong key={match.index}>{token.slice(2, -2)}</strong>);
+    else if (token.startsWith("`"))
+      nodes.push(<code key={match.index}>{token.slice(1, -1)}</code>);
+    else nodes.push(<em key={match.index}>{token.slice(1, -1)}</em>);
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function isMarkdownBlockStart(line) {
+  return /^\s{0,3}(```|#{1,6}\s|\d+[.)]\s|[-*+]\s)/.test(line);
+}
+
+function MarkdownAnswer({ text }) {
+  const lines = String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  const blocks = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index += 1;
+      continue;
+    }
+    if (/^\s*```/.test(line)) {
+      const code = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```/.test(lines[index])) {
+        code.push(lines[index]);
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push({ type: "pre", text: code.join("\n") });
+      continue;
+    }
+    const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+    if (heading) {
+      blocks.push({ type: "heading", text: heading[2] });
+      index += 1;
+      continue;
+    }
+    const ordered = line.match(/^\s{0,3}(\d+)[.)]\s+(.*)$/);
+    if (ordered) {
+      const items = [];
+      const start = Number(ordered[1]);
+      while (index < lines.length) {
+        const item = lines[index].match(/^\s{0,3}\d+[.)]\s+(.*)$/);
+        if (!item) break;
+        items.push(item[1]);
+        index += 1;
+      }
+      blocks.push({ type: "ol", start, items });
+      continue;
+    }
+    const unordered = line.match(/^\s{0,3}[-*+]\s+(.*)$/);
+    if (unordered) {
+      const items = [];
+      while (index < lines.length) {
+        const item = lines[index].match(/^\s{0,3}[-*+]\s+(.*)$/);
+        if (!item) break;
+        items.push(item[1]);
+        index += 1;
+      }
+      blocks.push({ type: "ul", items });
+      continue;
+    }
+    const paragraph = [line];
+    index += 1;
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      !isMarkdownBlockStart(lines[index])
+    ) {
+      paragraph.push(lines[index]);
+      index += 1;
+    }
+    blocks.push({ type: "p", lines: paragraph });
+  }
+  return (
+    <div className="qa-markdown">
+      {blocks.map((block, blockIndex) => {
+        if (block.type === "pre")
+          return (
+            <pre key={blockIndex}>
+              <code>{block.text}</code>
+            </pre>
+          );
+        if (block.type === "heading")
+          return (
+            <h4 key={blockIndex}>{inlineMarkdown(block.text)}</h4>
+          );
+        if (block.type === "ol" || block.type === "ul") {
+          const List = block.type;
+          return (
+            <List
+              key={blockIndex}
+              {...(block.type === "ol" && block.start !== 1
+                ? { start: block.start }
+                : {})}
+            >
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex}>{inlineMarkdown(item)}</li>
+              ))}
+            </List>
+          );
+        }
+        return (
+          <p key={blockIndex}>
+            {block.lines.map((line, lineIndex) => (
+              <React.Fragment key={lineIndex}>
+                {lineIndex > 0 && <br />}
+                {inlineMarkdown(line)}
+              </React.Fragment>
+            ))}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 function Pencil({ size = 22 }) {
   return (
     <svg
@@ -48,6 +191,146 @@ function Pencil({ size = 22 }) {
     </svg>
   );
 }
+function DiagnosisHistory({
+  diagnoses = [],
+  currentId,
+  reportId,
+  onViewDiagnosis,
+  onDeleteDiagnosis,
+  onDeleteAllDiagnoses,
+  showHeading = true,
+}) {
+  if (!diagnoses.length) return null;
+  return (
+    <div className="diagnosis-history">
+      <div className="diagnosis-history-head">
+        {showHeading && (
+          <h3>
+            历史诊断记录{" "}
+            <small>
+              {diagnoses.length} 次诊断 · 重诊{" "}
+              {Math.max(0, diagnoses.length - 1)} 次
+            </small>
+          </h3>
+        )}
+        {onDeleteAllDiagnoses && (
+          <button
+            className="plain danger"
+            type="button"
+            onClick={onDeleteAllDiagnoses}
+            title="删除当前作品的全部诊断记录"
+          >
+            一键删除
+          </button>
+        )}
+      </div>
+      {diagnoses.map((item) => {
+        const isCurrent = item.id === currentId;
+        const isViewing = item.id === reportId;
+        return (
+          <div
+            className={
+              "diagnosis-row" +
+              (isCurrent ? " current" : "") +
+              (isViewing ? " viewing" : "")
+            }
+            key={item.id}
+          >
+            <button
+              className="diagnosis-main"
+              type="button"
+              onClick={() => onViewDiagnosis?.(item)}
+            >
+              <b>
+                {modes[item.mode_snapshot] || item.mode_snapshot}
+                {isCurrent && <em>当前</em>}
+                {isViewing && !isCurrent && <em>查看中</em>}
+              </b>
+              <small>
+                {formatDate(item.created_at)} · {item.id}
+              </small>
+            </button>
+            {onDeleteDiagnosis && (
+              <button
+                className="history-delete diagnosis-delete"
+                type="button"
+                title="删除诊断记录"
+                aria-label="删除诊断记录"
+                onClick={() => onDeleteDiagnosis(item)}
+              >
+                <img src="/trash-delete-circle.webp" alt="" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+function WorksHistory({
+  works,
+  activeId,
+  busy,
+  onOpen,
+  onDelete,
+  showHeading = true,
+}) {
+  return (
+    <div className="works-history">
+      {showHeading && (
+        <div className="section-head">
+          <h2>作品历史</h2>
+          <span className="count">{works.length}</span>
+        </div>
+      )}
+      {!works.length ? (
+        <p className="empty">保存后，你的作品会出现在这里。</p>
+      ) : (
+        works.map((w) => (
+          <div
+            className={
+              "history-row" + (activeId === w.id ? " selected" : "")
+            }
+            key={w.id}
+          >
+            <button
+              disabled={busy}
+              className={
+                "history " + (activeId === w.id ? "selected" : "")
+              }
+              onClick={() => onOpen(w.id)}
+            >
+              <img src={w.image_url} alt="" />
+              <span>
+                <strong>{w.title || w.goal_text || serial(w.id)}</strong>
+                <small>
+                  {w.created_at.slice(0, 10)} ·{" "}
+                  {w.has_diagnosis
+                    ? "首次诊断 · " + modes[w.first_diagnosis_mode]
+                    : "待诊断"}
+                </small>
+              </span>
+            </button>
+            {onDelete && (
+              <button
+                className="history-delete"
+                type="button"
+                disabled={busy}
+                title="删除作品"
+                aria-label={
+                  "删除作品：" + (w.title || w.goal_text || serial(w.id))
+                }
+                onClick={() => onDelete(w)}
+              >
+                <img src="/trash-delete-circle.webp" alt="" />
+              </button>
+            )}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
 function Report({
   report,
   references = [],
@@ -61,12 +344,16 @@ function Report({
   onViewDiagnosis,
   onDeleteDiagnosis,
   onDeleteAllDiagnoses,
+  onOpenQa,
 }) {
   return (
     <section className="report">
       <div className="section-head">
         <h2>诊断报告</h2>
         <span className="chip">视觉诊断 · {modes[report.mode_snapshot]}</span>
+        <button className="plain qa-jump" type="button" onClick={onOpenQa}>
+          继续追问
+        </button>
       </div>
       <p className="muted">根据上传画作生成，仅评六维基本功。</p>
       {report.issues.length === 0 && (
@@ -177,67 +464,179 @@ function Report({
         <br />
         {report.created_at}
       </small>
-      {diagnoses.length > 0 && (
-        <div className="diagnosis-history">
-          <div className="diagnosis-history-head">
-            <h3>
-              历史诊断记录{" "}
-              <small>
-                {diagnoses.length} 次诊断 · 重诊{" "}
-                {Math.max(0, diagnoses.length - 1)} 次
-              </small>
-            </h3>
-            {onDeleteAllDiagnoses && (
-              <button
-                className="plain danger"
-                type="button"
-                onClick={onDeleteAllDiagnoses}
-                title="删除当前作品的全部诊断记录"
-              >
-                一键删除
-              </button>
-            )}
-          </div>
-          {diagnoses.map((item) => {
-            const isCurrent = item.id === currentId;
-            const isViewing = item.id === report.diagnosis_id;
+      <div className="report-history">
+        <DiagnosisHistory
+          diagnoses={diagnoses}
+          currentId={currentId}
+          reportId={report.diagnosis_id}
+          onViewDiagnosis={onViewDiagnosis}
+          onDeleteDiagnosis={onDeleteDiagnosis}
+          onDeleteAllDiagnoses={onDeleteAllDiagnoses}
+        />
+      </div>
+    </section>
+  );
+}
+function QaPanel({
+  state,
+  question,
+  onQuestion,
+  onAsk,
+  busy,
+  error,
+  focusMessageId,
+  pendingQuestion,
+  onFocus,
+  onRetry,
+  onStop,
+}) {
+  const messages = state?.messages || [];
+  const messagesRef = useRef(null);
+  const completedUsers = messages.filter(
+    (message) => message.role === "user",
+  ).length;
+  const serverPending = Boolean(state && state.used > completedUsers);
+  const showThinking = Boolean(pendingQuestion) || serverPending;
+  useEffect(() => {
+    const container = messagesRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [messages.length, pendingQuestion, showThinking]);
+  const lockedMessage = state?.locked
+    ? state.remaining === 0
+      ? `本报告的 ${state.limit} 次追问额度已用完`
+      : "今日追问次数已用完，明天再来。"
+    : "";
+  return (
+    <section className="qa-panel" id="qa-panel">
+      <div className="section-head">
+        <h2>追问</h2>
+        <span className="chip">
+          {state
+            ? state.locked
+              ? "已锁定"
+              : `剩余 ${state.remaining}/${state.limit}`
+            : "加载中"}
+        </span>
+      </div>
+      <p className="muted">
+        围绕当前报告继续提问；只有部位明确且有把握时，回答才会在原图上画出定位框。
+      </p>
+      {!state && !error && <p className="empty">正在读取追问记录…</p>}
+      {error && (
+        <button className="plain" type="button" onClick={onRetry}>
+          重新加载追问
+        </button>
+      )}
+      {(messages.length > 0 || showThinking) && (
+        <div className="qa-messages" ref={messagesRef}>
+          {messages.map((message) => {
+            const isAssistant = message.role === "assistant";
+            const boxes = Array.isArray(message.focus_boxes)
+              ? message.focus_boxes
+              : [];
             return (
-              <div
+              <article
                 className={
-                  "diagnosis-row" +
-                  (isCurrent ? " current" : "") +
-                  (isViewing ? " viewing" : "")
+                  `qa-message ${message.role}` +
+                  (isAssistant && focusMessageId === message.id ? " active" : "")
                 }
-                key={item.id}
+                key={message.id}
+                data-qa-message-id={isAssistant ? message.id : undefined}
+                onClick={() => {
+                  if (!isAssistant) return;
+                  onFocus?.(boxes, message.id);
+                  if (boxes.length)
+                    document
+                      .querySelector(".art-wrap")
+                      ?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "center",
+                      });
+                }}
               >
-                <button
-                  className="diagnosis-main"
-                  type="button"
-                  onClick={() => onViewDiagnosis?.(item)}
-                >
-                  <b>
-                    {modes[item.mode_snapshot] || item.mode_snapshot}
-                    {isCurrent && <em>当前</em>}
-                    {isViewing && !isCurrent && <em>查看中</em>}
-                  </b>
-                  <small>
-                    {formatDate(item.created_at)} · {item.id}
-                  </small>
-                </button>
-                {onDeleteDiagnosis && (
-                  <button
-                    className="plain danger"
-                    type="button"
-                    onClick={() => onDeleteDiagnosis(item)}
-                  >
-                    删除
-                  </button>
+                <small>{isAssistant ? "AI" : "user"}</small>
+                {isAssistant ? (
+                  <MarkdownAnswer text={message.content} />
+                ) : (
+                  <p>{message.content}</p>
                 )}
-              </div>
+                {isAssistant && boxes.length > 0 && (
+                  <small className="qa-focus-hint">
+                    点击高亮 {boxes.length} 个红色定位框
+                  </small>
+                )}
+              </article>
             );
           })}
+          {pendingQuestion && (
+            <article className="qa-message user pending">
+              <small>user</small>
+              <p>{pendingQuestion}</p>
+            </article>
+          )}
+          {showThinking && (
+            <article
+              className="qa-message assistant thinking"
+              role="status"
+              aria-live="polite"
+              aria-label="正在思考"
+            >
+              <small>AI</small>
+              <div className="qa-thinking">
+                <span className="qa-thinking-text">正在思考</span>
+                <span className="qa-thinking-dots" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+            </article>
+          )}
         </div>
       )}
+      {!messages.length && state && !showThinking && (
+        <p className="empty">还没有追问，可以在下面输入问题。</p>
+      )}
+      {state?.locked ? (
+        <p className="qa-locked">{lockedMessage}</p>
+      ) : (
+        <form
+          className="qa-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onAsk?.();
+          }}
+        >
+          <input
+            value={question}
+            maxLength={500}
+            disabled={busy || !state}
+            onChange={(event) => onQuestion?.(event.target.value)}
+            placeholder="围绕当前报告提问，例如：这个部位怎么改？"
+            aria-label="追问内容"
+          />
+          {busy ? (
+            <button
+              className="qa-stop"
+              type="button"
+              onClick={onStop}
+              aria-label="停止等待回答"
+              title="停止等待回答"
+            >
+              <span className="qa-stop-square" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              className="primary"
+              type="submit"
+              disabled={!state || !question.trim()}
+            >
+              发送
+            </button>
+          )}
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
     </section>
   );
 }
@@ -526,8 +925,19 @@ function App() {
     [bboxEdit, setBboxEdit] = useState(null),
     [confirmDelete, setConfirmDelete] = useState(null),
     [confirmDeleteAll, setConfirmDeleteAll] = useState(false),
+    [confirmWorkDelete, setConfirmWorkDelete] = useState(null),
     [viewingReport, setViewingReport] = useState(null),
-    [focusIssue, setFocusIssue] = useState(null);
+    [worksOpen, setWorksOpen] = useState(false),
+    [focusIssue, setFocusIssue] = useState(null),
+    [qaState, setQaState] = useState(null),
+    [qaQuestion, setQaQuestion] = useState(""),
+    [qaBusy, setQaBusy] = useState(false),
+    [qaError, setQaError] = useState(""),
+    [qaFocus, setQaFocus] = useState([]),
+    [qaFocusMessageId, setQaFocusMessageId] = useState(null),
+    [qaPendingQuestion, setQaPendingQuestion] = useState(""),
+    [mobilePane, setMobilePane] = useState("report"),
+    [qaRetry, setQaRetry] = useState(0);
   const [editingName, setEditingName] = useState(false),
     [nameDraft, setNameDraft] = useState("");
   const [file, setFile] = useState(null),
@@ -542,7 +952,11 @@ function App() {
     [diagnoseSeconds, setDiagnoseSeconds] = useState(0);
   const lock = useRef(false),
     picker = useRef(null),
-    galleryRef = useRef(null);
+    galleryRef = useRef(null),
+    qaRequestRef = useRef(0),
+    qaAbortRef = useRef(null),
+    qaLoadAbortRef = useRef(null),
+    qaActiveIdRef = useRef(null);
   useEffect(() => {
     if (!diagnosing) return;
     const started = Date.now();
@@ -564,6 +978,84 @@ function App() {
     };
   }, [diagnosing]);
   const displayReport = viewingReport || active?.diagnosis;
+  useEffect(() => {
+    qaAbortRef.current?.abort();
+    qaAbortRef.current = null;
+    qaLoadAbortRef.current?.abort();
+    qaLoadAbortRef.current = null;
+    setQaPendingQuestion("");
+    setQaQuestion("");
+    setMobilePane("report");
+  }, [displayReport?.diagnosis_id]);
+  useEffect(() => {
+    const id = displayReport?.diagnosis_id;
+    qaActiveIdRef.current = id || null;
+    const generation = ++qaRequestRef.current;
+    setQaBusy(false);
+    setQaState(null);
+    setQaPendingQuestion("");
+    setQaError("");
+    setQaFocus([]);
+    setQaFocusMessageId(null);
+    if (!id) return;
+    let cancelled = false;
+    let timer;
+    let activeController = null;
+    const load = async () => {
+      if (cancelled || qaRequestRef.current !== generation) return;
+      const controller = new AbortController();
+      activeController = controller;
+      qaLoadAbortRef.current = controller;
+      try {
+        const state = await api("diagnoses/" + id + "/qa", {
+          signal: controller.signal,
+        });
+        if (cancelled || qaRequestRef.current !== generation) return;
+        setQaState(state);
+        setQaError("");
+        const completedUsers = state.messages.filter(
+          (message) => message.role === "user",
+        ).length;
+        const serverPending = state.used > completedUsers;
+        const dailyLocked = state.locked && state.remaining > 0;
+        if (
+          !cancelled &&
+          qaRequestRef.current === generation &&
+          (serverPending || dailyLocked)
+        )
+          timer = setTimeout(load, serverPending ? 1000 : 30000);
+      } catch (requestError) {
+        if (
+          !cancelled &&
+          qaRequestRef.current === generation &&
+          !controller.signal.aborted
+        )
+          setQaError(requestError.message);
+      } finally {
+        if (qaLoadAbortRef.current === controller)
+          qaLoadAbortRef.current = null;
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      activeController?.abort();
+      if (qaLoadAbortRef.current === activeController)
+        qaLoadAbortRef.current = null;
+    };
+  }, [displayReport?.diagnosis_id, qaRetry]);
+  useEffect(() => {
+    if (!displayReport?.diagnosis_id) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && qaState?.locked)
+        setQaRetry((value) => value + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [displayReport?.diagnosis_id, qaState?.locked]);
   useEffect(() => {
     (async () => {
       try {
@@ -625,7 +1117,9 @@ function App() {
     setBboxIssue(null);
     setBboxEdit(null);
     setConfirmDelete(null);
+    setConfirmWorkDelete(null);
     setViewingReport(null);
+    setWorksOpen(false);
     setRegenPrompt(false);
   }
   function beginRename() {
@@ -657,7 +1151,9 @@ function App() {
     setBboxIssue(null);
     setBboxEdit(null);
     setConfirmDelete(null);
+    setConfirmWorkDelete(null);
     setViewingReport(null);
+    setWorksOpen(false);
     setRegenPrompt(false);
   }
   function pick(f) {
@@ -726,6 +1222,7 @@ function App() {
         setActive(null);
         setParent(null);
         setViewingReport(null);
+        setWorksOpen(false);
         setFocusIssue(null);
         setBboxIssue(null);
         setBboxEdit(null);
@@ -743,6 +1240,7 @@ function App() {
       setActive(null);
       setParent(null);
       setViewingReport(null);
+      setWorksOpen(false);
       setFocusIssue(null);
       setBboxIssue(null);
       setBboxEdit(null);
@@ -750,8 +1248,26 @@ function App() {
       setConfirmDeleteAll(false);
     });
   }
+  async function removeWork() {
+    if (!confirmWorkDelete) return;
+    const work = confirmWorkDelete;
+    await run(async () => {
+      await api("artworks/" + work.id, { method: "DELETE" });
+      if (active?.id === work.id) {
+        start();
+      } else if (active) {
+        await open(active.id);
+      } else {
+        setWorksOpen(false);
+      }
+      await refresh();
+      setConfirmWorkDelete(null);
+      setWorksOpen(false);
+    });
+  }
   async function viewDiagnosis(item) {
     if (!item || !active) return;
+    setWorksOpen(false);
     if (active.diagnosis?.diagnosis_id === item.id) {
       setViewingReport(null);
       setFocusIssue(null);
@@ -766,6 +1282,80 @@ function App() {
         .querySelector(".art-wrap")
         ?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
+  }
+  async function askQa() {
+    const text = qaQuestion.trim();
+    const report = displayReport;
+    if (!text || !report || qaBusy) return;
+    const diagnosisId = report.diagnosis_id;
+    qaLoadAbortRef.current?.abort();
+    qaLoadAbortRef.current = null;
+    const requestId = ++qaRequestRef.current;
+    const controller = new AbortController();
+    qaAbortRef.current = controller;
+    const isCurrent = () =>
+      qaActiveIdRef.current === diagnosisId &&
+      qaRequestRef.current === requestId;
+    setQaBusy(true);
+    setQaError("");
+    setQaPendingQuestion(text);
+    setQaQuestion("");
+    try {
+      const state = await api(
+        "diagnoses/" + diagnosisId + "/qa",
+        { ...post({ question: text }), signal: controller.signal },
+      );
+      if (!isCurrent()) return;
+      setQaPendingQuestion("");
+      setQaState(state);
+      const last = [...state.messages]
+        .reverse()
+        .find((message) => message.role === "assistant");
+      setQaFocus(last?.focus_boxes || []);
+      setQaFocusMessageId(last?.id || null);
+    } catch (requestError) {
+      if (!isCurrent()) return;
+      setQaPendingQuestion("");
+      setQaQuestion(text);
+      if (controller.signal.aborted || requestError.name === "AbortError") {
+        setQaError("已停止等待回答，可以重新发送。");
+        return;
+      }
+      setQaError(requestError.message);
+      if (requestError.status === 429) {
+        try {
+          const fresh = await api("diagnoses/" + diagnosisId + "/qa");
+          if (isCurrent()) setQaState(fresh);
+        } catch {
+          // 保留 429 错误提示，输入框继续由手动刷新/切换报告复位。
+        }
+      }
+    } finally {
+      if (qaAbortRef.current === controller) qaAbortRef.current = null;
+      if (qaRequestRef.current === requestId) setQaBusy(false);
+    }
+  }
+  function stopQa() {
+    qaAbortRef.current?.abort();
+  }
+  function switchMobilePane(pane) {
+    setMobilePane(pane);
+    setTimeout(() => {
+      const target =
+        pane === "qa"
+          ? document.querySelector("#qa-panel")
+          : document.querySelector(".mobile-pane-tabs");
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 0);
+  }
+  function focusQaBoxMessage() {
+    if (!qaFocusMessageId) return;
+    setMobilePane("qa");
+    setTimeout(() => {
+      document
+        .querySelector(`[data-qa-message-id="${qaFocusMessageId}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 0);
   }
   async function upload() {
     const body = new FormData();
@@ -827,9 +1417,29 @@ function App() {
             <small className="eyebrow">SKETCHBOOK</small>
             <h1>Sketch_α</h1>
           </div>
-          <span className="status">
+          <span
+            className={
+              ready && works.length > 0
+                ? "status status-desktop"
+                : "status"
+            }
+          >
             {ready ? "本地服务在线" : "连接本地服务中"}
           </span>
+          {ready && works.length > 0 && (
+            <button
+              className="status status-history"
+              type="button"
+              disabled={busy}
+              onClick={() => setWorksOpen(true)}
+              title="查看作品历史"
+              aria-label="本地服务，查看作品历史"
+              aria-haspopup="dialog"
+            >
+              本地服务
+              <em>{works.length}</em>
+            </button>
+          )}
         </div>
         {error && !choosing && !choosingTone && (
           <p role="alert">{error}</p>
@@ -969,10 +1579,11 @@ function App() {
                     src={active.image_url}
                     alt={"作品 " + active.id}
                   />
-                  {displayReport?.issues?.some((i) => i.bbox) && (
+                  {displayReport && displayReport.issues?.some((i) => i.bbox) && (
                     <svg
                       className={
-                        "art-bbox" + (focusIssue != null ? " has-focus" : "")
+                        "art-bbox diagnosis-layer" +
+                        (focusIssue != null ? " has-focus" : "")
                       }
                       viewBox="0 0 1000 1000"
                       preserveAspectRatio="none"
@@ -1021,10 +1632,54 @@ function App() {
                       )}
                     </svg>
                   )}
+                  {qaFocus.length > 0 && (
+                    <svg
+                      className="art-bbox qa-layer"
+                      viewBox="0 0 1000 1000"
+                      preserveAspectRatio="none"
+                      aria-label="追问定位框（红色）"
+                    >
+                      {qaFocus.map((box, index) =>
+                        box?.bbox ? (
+                          <g key={`qa-${index}`}>
+                            <rect
+                              className="qa-box"
+                              x={box.bbox[0]}
+                              y={box.bbox[1]}
+                              width={Math.max(1, box.bbox[2] - box.bbox[0])}
+                              height={Math.max(1, box.bbox[3] - box.bbox[1])}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`查看追问定位：${box.label}`}
+                              onClick={focusQaBoxMessage}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  focusQaBoxMessage();
+                                }
+                              }}
+                            >
+                              <title>{box.label}</title>
+                            </rect>
+                            <text
+                              className="qa-box-label"
+                              x={box.bbox[0] + 8}
+                              y={box.bbox[1] + 28}
+                            >
+                              问{index + 1}
+                            </text>
+                          </g>
+                        ) : null,
+                      )}
+                    </svg>
+                  )}
                 </div>
-                {displayReport?.issues?.some((i) => i.bbox) && (
+                {displayReport &&
+                  (displayReport.issues?.some((i) => i.bbox) ||
+                    qaFocus.length > 0) && (
                   <p className="art-caption">
                     图中编号对应下方问题，白色圆点为模型定位点：点击问题卡片高亮，点击「放大定位」查看局部。
+                    {qaFocus.length > 0 ? " 红色框来自追问回答。" : ""}
                   </p>
                 )}
                 {active.goal_text && (
@@ -1064,32 +1719,97 @@ function App() {
                           </button>
                         </div>
                       )}
-                    <Report
-                      report={displayReport}
-                      references={references}
-                      onReference={setReference}
-                      focusIssue={focusIssue}
-                      onFocusIssue={setFocusIssue}
-                      onOpenBbox={setBboxIssue}
-                      onEditBbox={(issue, index) =>
-                        setBboxEdit({ issue, index })
+                    <div
+                      className="mobile-pane-tabs"
+                      role="tablist"
+                      aria-label="报告与追问"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobilePane === "report"}
+                        className={
+                          "mobile-pane-tab" +
+                          (mobilePane === "report" ? " active" : "")
+                        }
+                        onClick={() => switchMobilePane("report")}
+                      >
+                        报告
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mobilePane === "qa"}
+                        className={
+                          "mobile-pane-tab" +
+                          (mobilePane === "qa" ? " active" : "")
+                        }
+                        onClick={() => switchMobilePane("qa")}
+                      >
+                        QA
+                      </button>
+                    </div>
+                    <div
+                      className={
+                        "mobile-pane mobile-report-pane" +
+                        (mobilePane === "report" ? " active" : "")
                       }
-                      diagnoses={active.diagnoses || []}
-                      currentId={active.diagnosis?.diagnosis_id}
-                      onViewDiagnosis={viewDiagnosis}
-                      onDeleteDiagnosis={setConfirmDelete}
-                      onDeleteAllDiagnoses={() => setConfirmDeleteAll(true)}
-                    />
-                    {!viewingReport &&
-                      active.diagnosis.mode_snapshot !== mode && (
-                        <button
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => run(() => diagnose(active.id, ""))}
-                        >
-                          按当前模式重新诊断
-                        </button>
-                      )}
+                    >
+                      <Report
+                        report={displayReport}
+                        references={references}
+                        onReference={setReference}
+                        focusIssue={focusIssue}
+                        onFocusIssue={setFocusIssue}
+                        onOpenBbox={setBboxIssue}
+                        onEditBbox={(issue, index) =>
+                          setBboxEdit({ issue, index })
+                        }
+                        diagnoses={active.diagnoses || []}
+                        currentId={active.diagnosis?.diagnosis_id}
+                        onViewDiagnosis={viewDiagnosis}
+                        onDeleteDiagnosis={setConfirmDelete}
+                        onDeleteAllDiagnoses={() => setConfirmDeleteAll(true)}
+                        onOpenQa={() => switchMobilePane("qa")}
+                      />
+                      {!viewingReport &&
+                        active.diagnosis.mode_snapshot !== mode && (
+                          <button
+                            className="primary"
+                            disabled={busy}
+                            onClick={() => run(() => diagnose(active.id, ""))}
+                          >
+                            按当前模式重新诊断
+                          </button>
+                        )}
+                    </div>
+                    {displayReport && (
+                      <div
+                        className={
+                          "mobile-pane mobile-qa-pane" +
+                          (mobilePane === "qa" ? " active" : "")
+                        }
+                      >
+                        <QaPanel
+                          state={qaState}
+                          question={qaQuestion}
+                          onQuestion={setQaQuestion}
+                          onAsk={askQa}
+                          busy={qaBusy}
+                          error={qaError}
+                          focusMessageId={qaFocusMessageId}
+                          pendingQuestion={qaPendingQuestion}
+                          onFocus={(boxes, messageId) => {
+                            setQaFocus(boxes || []);
+                            setQaFocusMessageId(messageId || null);
+                          }}
+                          onStop={stopQa}
+                          onRetry={() =>
+                            setQaRetry((value) => value + 1)
+                          }
+                        />
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
@@ -1118,36 +1838,14 @@ function App() {
               </>
             )}
           </section>
-          <aside className="panel">
-            <div className="section-head">
-              <h2>作品历史</h2>
-              <span className="count">{works.length}</span>
-            </div>
-            {!works.length ? (
-              <p className="empty">保存后，你的作品会出现在这里。</p>
-            ) : (
-              works.map((w) => (
-                <button
-                  disabled={busy}
-                  key={w.id}
-                  className={
-                    "history " + (active?.id === w.id ? "selected" : "")
-                  }
-                  onClick={() => run(() => open(w.id))}
-                >
-                  <img src={w.image_url} alt="" />
-                  <span>
-                    <strong>{w.title || w.goal_text || serial(w.id)}</strong>
-                    <small>
-                      {w.created_at.slice(0, 10)} ·{" "}
-                      {w.has_diagnosis
-                        ? "首次诊断 · " + modes[w.first_diagnosis_mode]
-                        : "待诊断"}
-                    </small>
-                  </span>
-                </button>
-              ))
-            )}
+          <aside className="panel works-panel">
+            <WorksHistory
+              works={works}
+              activeId={active?.id}
+              busy={busy}
+              onOpen={(id) => run(() => open(id))}
+              onDelete={setConfirmWorkDelete}
+            />
           </aside>
         </div>
       </main>
@@ -1264,6 +1962,46 @@ function App() {
               <i>↗</i>
             </button>
           ))}
+        </dialog>
+      )}
+      {worksOpen && (
+        <dialog
+          className="reference-dialog works-history-dialog"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            setWorksOpen(false);
+          }}
+          aria-labelledby="works-title"
+        >
+          <div className="reference-head">
+            <div>
+              <small className="eyebrow">WORKS HISTORY</small>
+              <h2 id="works-title">
+                作品历史 <span className="count">{works.length}</span>
+              </h2>
+            </div>
+            <button
+              className="plain"
+              type="button"
+              onClick={() => setWorksOpen(false)}
+            >
+              关闭
+            </button>
+          </div>
+          <WorksHistory
+            works={works}
+            activeId={active?.id}
+            busy={busy}
+            showHeading={false}
+            onOpen={(id) => {
+              setWorksOpen(false);
+              run(() => open(id));
+            }}
+            onDelete={setConfirmWorkDelete}
+          />
         </dialog>
       )}
       {reference && (
@@ -1427,6 +2165,53 @@ function App() {
             setBboxEdit(null);
           }}
         />
+      )}
+      {confirmWorkDelete && (
+        <dialog
+          className="delete-dialog"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) setConfirmWorkDelete(null);
+          }}
+          aria-labelledby="delete-work-title"
+        >
+          <h2 id="delete-work-title">删除作品</h2>
+          <p>
+            删除后无法恢复。将永久删除这件作品、它的图片、全部诊断记录和追问记录。
+          </p>
+          <p className="muted">
+            {confirmWorkDelete.title ||
+              confirmWorkDelete.goal_text ||
+              serial(confirmWorkDelete.id)}
+            <br />
+            {serial(confirmWorkDelete.id)}
+          </p>
+          <p className="muted">
+            如果它有修订稿，修订稿会保留，但会解除与这件作品的关联。
+          </p>
+          {error && <p role="alert">{error}</p>}
+          <div className="dialog-actions">
+            <button
+              className="plain"
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmWorkDelete(null)}
+            >
+              取消
+            </button>
+            <button
+              className="primary danger"
+              type="button"
+              disabled={busy}
+              onClick={removeWork}
+            >
+              {busy ? "删除中…" : "确认删除作品"}
+            </button>
+          </div>
+        </dialog>
       )}
       {confirmDelete && (
         <dialog
